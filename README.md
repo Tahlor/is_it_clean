@@ -1,7 +1,92 @@
 # Is It Clean?
 
-Mobile-first before/after room-cleanliness comparison.
+A mobile-first before/after room-cleanliness comparison app.
 
-The browser guides the user back to the original camera view, aligns the after photo with the before photo, generates a visual change heatmap, and sends the comparable images to a vision-capable LLM for a structured cleanliness score.
+The user takes a **before** photo, cleans the room, then returns to the same view. The browser overlays the original photo and uses OpenCV.js feature matching to guide the phone back into alignment. The after photo is warped into the before-photo coordinate system, a change heatmap is generated locally, and a vision-capable LLM assigns a structured visible-cleanliness score.
 
-This repository is designed to reuse the provider-neutral `llm_providers` package from `Tahlor/webapps` rather than implementing vendor APIs directly.
+## Product flow
+
+1. Start the rear camera and take **Before**.
+2. Clean the room.
+3. Return to the camera view. A ghost of the original photo plus live guidance helps reproduce the original framing.
+4. Take **After** once alignment is good (or explicitly capture anyway when a room has too few stable visual features).
+5. The browser aligns the images and generates a visual change heatmap.
+6. The server sends the before + aligned-after images to the shared `webapps/llm_providers` multimodal interface.
+7. Results show before score, after score, improvement, confidence, a before/after slider, and the heatmap.
+
+No photos are persisted by this application. They live in browser memory and in the scoring request only.
+
+## Why two systems?
+
+**Classical CV owns comparability.** OpenCV.js handles image registration, camera guidance, warping, and the change map. A change map says *where pixels changed*, not whether the change was good.
+
+**The vision LLM owns semantics.** The model judges visible tidiness/cleanliness, including whether items were actually put away rather than merely moved to a different pile.
+
+The heatmap is shown to the user unconditionally. By default it is **not** sent to the LLM; set `IS_IT_CLEAN_INCLUDE_HEATMAP=1` to include it as a third image and evaluate whether it improves scoring consistency.
+
+## Shared LLM integration
+
+This repository intentionally contains no OpenRouter/Gemini HTTP client. It discovers the canonical `llm_providers` package from `Tahlor/webapps` in this order:
+
+1. already importable on `PYTHONPATH`;
+2. `WEBAPPS_ROOT`;
+3. sibling `../webapps`;
+4. `/home/ubuntu/Projects/webapps`;
+5. `/home/ubuntu/personal_projects/webapps`.
+
+The shared provider currently supports multimodal image data URLs and chooses OpenRouter/Gemini according to the `webapps` provider configuration.
+
+## Run locally
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+export WEBAPPS_ROOT=/path/to/webapps
+python app.py
+```
+
+Open `http://localhost:8894/`. Camera access requires HTTPS on normal remote origins; localhost is allowed by browsers.
+
+For a production-style process:
+
+```bash
+./DEPLOY.sh
+./APP.sh
+```
+
+`APP.sh` binds to `127.0.0.1:${PORT:-8894}` by default and is intended to sit behind the existing HTTPS/SSO reverse proxy.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `WEBAPPS_ROOT` | auto-discovered | Path containing `llm_providers/` |
+| `IS_IT_CLEAN_MODEL` | provider default | Optional model override passed to `get_chat_client()` |
+| `IS_IT_CLEAN_INCLUDE_HEATMAP` | `0` | Send heatmap to the vision model as a third image |
+| `IS_IT_CLEAN_MAX_IMAGE_BYTES` | `6291456` | Maximum decoded bytes per uploaded image |
+| `IS_IT_CLEAN_MAX_REQUEST_BYTES` | `25165824` | Flask request-size limit |
+| `PORT` | `8894` | Development / APP.sh port |
+| `BIND` | `127.0.0.1:$PORT` | Gunicorn bind address |
+
+Provider credentials and model restrictions remain owned by `webapps/llm_providers`; do not put API keys in this repo.
+
+## Scoring contract
+
+The model receives a strict prompt with visible-cleanliness anchors from 0–100. It must:
+
+- compare the same room at two moments;
+- ignore lighting/exposure, small camera distortions, people/pets, doors/curtains, and other irrelevant visual changes;
+- reward clear floors/surfaces, items put away, orderly bedding/soft surfaces, and removal of visible trash/dishes;
+- avoid rewarding clutter that was only relocated;
+- return `comparable=false` when the images cannot support a fair comparison.
+
+The server validates the returned JSON and derives the displayed `improvement` and verdict from the two scores so contradictory model fields cannot leak into the UI.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+GitHub Actions also compiles the Python sources and runs the test suite on every push and pull request.

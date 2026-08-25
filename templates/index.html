@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6f4ee">
+  <title>Is It Clean?</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Before · After · Score</p>
+        <h1>Is It Clean?</h1>
+      </div>
+      <button id="newRoomTop" class="icon-button hidden" type="button" aria-label="Start a new room">↻</button>
+    </header>
+
+    <section id="intro" class="card intro-card">
+      <div class="intro-mark" aria-hidden="true">✓</div>
+      <h2>Measure the cleanup, not just the picture.</h2>
+      <p>Take a before photo. When you come back, the app will guide you toward the same camera position before scoring the visible cleanup.</p>
+      <button id="startCamera" class="primary big" type="button">Start camera</button>
+      <p class="microcopy">Room photos are processed for this comparison and are not saved by this app.</p>
+    </section>
+
+    <section id="cameraSection" class="hidden">
+      <div id="cameraStage" class="camera-stage">
+        <video id="camera" playsinline autoplay muted></video>
+        <canvas id="ghostCanvas" class="ghost-canvas hidden" aria-hidden="true"></canvas>
+        <div class="viewfinder" aria-hidden="true"><span></span></div>
+        <div id="alignmentBadge" class="alignment-badge hidden">Finding original view…</div>
+        <div id="cameraFlash" class="camera-flash" aria-hidden="true"></div>
+      </div>
+
+      <div id="guidance" class="guidance hidden">
+        <div class="guidance-row">
+          <strong id="guidanceText">Match the ghost image</strong>
+          <span id="alignmentScore">—</span>
+        </div>
+        <div class="meter"><div id="alignmentMeter" class="meter-fill"></div></div>
+        <p id="guidanceDetail">Move until the major edges overlap.</p>
+      </div>
+
+      <div class="camera-actions">
+        <button id="captureBefore" class="shutter hidden" type="button" aria-label="Take before photo"><span></span></button>
+        <button id="captureAfter" class="primary big hidden" type="button" disabled>Take after</button>
+        <button id="captureAnyway" class="text-button hidden" type="button">Capture anyway</button>
+        <button id="restart" class="text-button hidden" type="button">Start over</button>
+      </div>
+      <p id="cameraHint" class="camera-hint"></p>
+    </section>
+
+    <section id="processing" class="card hidden" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <h2 id="processingTitle">Comparing the room…</h2>
+      <p id="processingText">Aligning the photos and measuring visible changes.</p>
+    </section>
+
+    <section id="result" class="hidden" aria-live="polite">
+      <div class="score-card card">
+        <p class="eyebrow" id="roomType">Room</p>
+        <div id="delta" class="delta">+0</div>
+        <h2 id="verdict">Cleaner</h2>
+        <p id="summary"></p>
+        <div class="score-pair">
+          <div><span>Before</span><strong id="beforeScore">—</strong></div>
+          <div class="score-arrow">→</div>
+          <div><span>After</span><strong id="afterScore">—</strong></div>
+        </div>
+        <p id="confidence" class="confidence"></p>
+      </div>
+
+      <div class="card comparison-card">
+        <div class="section-title"><h3>Before / after</h3><span>Drag to compare</span></div>
+        <div id="comparison" class="comparison">
+          <img id="beforeImage" alt="Before photo">
+          <div id="afterClip" class="after-clip"><img id="afterImage" alt="Aligned after photo"></div>
+          <div id="splitLine" class="split-line"><span>↔</span></div>
+        </div>
+        <input id="compareRange" class="compare-range" type="range" min="0" max="100" value="50" aria-label="Before and after comparison position">
+      </div>
+
+      <details class="card heatmap-card">
+        <summary>
+          <span><strong>What changed?</strong><small id="changedPercent"></small></span>
+          <span aria-hidden="true">＋</span>
+        </summary>
+        <img id="heatmapImage" alt="Heatmap overlay showing visually changed regions">
+        <p>Highlighted regions changed after alignment. The heatmap does not decide whether a change was cleaner or dirtier.</p>
+      </details>
+
+      <div id="evidenceCard" class="card evidence-card hidden">
+        <h3>What the scorer noticed</h3>
+        <ul id="evidence"></ul>
+      </div>
+
+      <div class="result-actions">
+        <button id="retakeAfter" class="secondary" type="button">Retake after</button>
+        <button id="newRoom" class="primary" type="button">New room</button>
+      </div>
+    </section>
+
+    <section id="errorCard" class="card error-card hidden" role="alert">
+      <h2>Couldn't finish that comparison</h2>
+      <p id="errorText"></p>
+      <button id="errorBack" class="secondary" type="button">Back to camera</button>
+    </section>
+  </main>
+
+  <canvas id="workCanvas" class="hidden-canvas"></canvas>
+  <script async src="https://docs.opencv.org/4.10.0/opencv.js" id="opencvScript"></script>
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
