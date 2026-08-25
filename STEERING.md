@@ -9,6 +9,17 @@
 - A low-feature room must have a manual ghost-overlay capture fallback; automatic CV must not make the app unusable.
 - If the two photos cannot support a fair comparison, prefer a retake over a fabricated score.
 
+## Cross-platform contract
+
+- The product ships by default as ordinary web, installable PWA, and Android APK.
+- The web UI is the source of truth. Do not create a separate native Android UI or duplicate scoring/alignment logic in the wrapper.
+- PWA installability (`manifest.webmanifest`, root-scoped service worker, icons, standalone display) is a product invariant, not optional polish.
+- The service worker may cache the shell but must not cache scoring API responses or room-photo payloads.
+- The Android wrapper exists only to host the HTTPS web app, bridge camera permission, preserve cookies/session behavior, and hand external navigation to Android.
+- The Android build URL must remain configurable; never require source edits to move the production endpoint.
+- Keep APK generation automated on `master`. Store signing credentials must never be committed.
+- iOS uses the PWA by default unless a native iOS requirement is explicitly added later.
+
 ## LLM integration
 
 - Do not add direct OpenRouter, Gemini, OpenAI, or other vendor HTTP calls here.
@@ -29,4 +40,6 @@
 ## Verification
 
 - Python changes must pass `python -m py_compile app.py scoring.py shared_llm.py` and `pytest -q`.
-- Camera/CV changes should be exercised on a real mobile browser before calling alignment quality complete; CI cannot validate camera hardware or OpenCV.js runtime behavior.
+- Browser/PWA changes must pass JS syntax checks and manifest JSON validation.
+- Android changes must keep the `android-apk` workflow green and produce an installable artifact.
+- Camera/CV changes should be exercised on a real mobile browser and the Android wrapper before calling alignment quality complete; CI cannot validate camera hardware or WebView runtime behavior.

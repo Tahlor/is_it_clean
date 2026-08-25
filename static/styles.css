@@ -12,7 +12,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .hidden { display: none !important; }
 .hidden-canvas { position: fixed; left: -9999px; top: -9999px; width: 1px; height: 1px; }
 .app-shell { width: min(100%, 760px); margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
-.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 0; font-size: clamp(1.8rem, 6vw, 2.45rem); letter-spacing: -.045em; }
 h2 { letter-spacing: -.025em; }
@@ -27,6 +28,7 @@ h2 { letter-spacing: -.025em; }
 .big { width: 100%; min-height: 54px; font-size: 1.02rem; }
 .text-button { background: transparent; color: #58615a; padding: 11px 14px; }
 .icon-button { width: 42px; height: 42px; background: #e5e8e2; color: #344038; font-size: 1.35rem; }
+.install-button { min-height: 42px; padding: 0 14px; white-space: nowrap; }
 .microcopy { margin: 15px 0 0 !important; font-size: .78rem; color: #848982 !important; }
 .camera-stage { position: relative; overflow: hidden; width: 100%; min-height: 300px; background: #121512; border-radius: 24px; box-shadow: 0 16px 42px rgba(12,16,12,.19); }
 .camera-stage video { display: block; width: 100%; height: 100%; object-fit: contain; background: #111; }
@@ -96,4 +98,9 @@ h2 { letter-spacing: -.025em; }
   .app-shell { padding-left: 22px; padding-right: 22px; }
   .card { padding: 24px; }
   .camera-stage { min-height: 420px; }
+}
+@media (max-width: 390px) {
+  .install-button { padding: 0 10px; }
+  .topbar { align-items: flex-start; }
+  h1 { font-size: 1.72rem; }
 }

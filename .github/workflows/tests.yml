@@ -16,4 +16,6 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m py_compile app.py scoring.py shared_llm.py
       - run: node --check static/app.js
+      - run: node --check static/pwa.js
+      - run: python -m json.tool static/manifest.webmanifest > /dev/null
       - run: pytest -q

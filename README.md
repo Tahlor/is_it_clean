@@ -1,8 +1,53 @@
 # Is It Clean?
 
-A mobile-first before/after room-cleanliness comparison app.
+A mobile-first before/after room-cleanliness comparison app with one web codebase and three default delivery targets: browser, installable PWA, and Android APK.
 
 The user takes a **before** photo, cleans the room, then returns to the same view. The browser overlays the original photo and uses OpenCV.js feature matching to guide the phone back into alignment. The after photo is warped into the before-photo coordinate system, a change heatmap is generated locally, and a vision-capable LLM assigns a structured visible-cleanliness score.
+
+## Default platforms
+
+### Web
+
+Run the Flask service behind HTTPS and open it in a modern desktop or mobile browser. Camera capture requires a secure origin except on localhost.
+
+### Installable web app (PWA)
+
+The normal web app is also a Progressive Web App:
+
+- root-scoped `manifest.webmanifest`;
+- service worker with an offline shell cache;
+- 192px, 512px, and Apple touch icons;
+- standalone display mode;
+- install button when the browser exposes an install prompt;
+- iPhone/iPad fallback instructions for Safari **Add to Home Screen**.
+
+The cached shell can open offline after a successful visit, but cleanliness scoring still requires network access to the server/LLM. Room photos and scoring API responses are deliberately not cached by the service worker.
+
+### Android APK
+
+`android/` is a deliberately thin native WebView shell. It does not fork the product UI. It:
+
+- loads the same HTTPS web app;
+- grants only the camera permission needed by `getUserMedia`;
+- keeps same-host navigation inside the app and sends external navigation to Android;
+- shares cookies with the WebView so the normal web authentication/session model can be used;
+- refuses a non-HTTPS build URL.
+
+Every push to `master` runs `.github/workflows/android-apk.yml` and publishes an installable debug APK artifact named **`is-it-clean-apk`**.
+
+The default APK URL is:
+
+`https://taylorarchibald.com/is_it_clean/`
+
+Set the GitHub repository variable `IS_IT_CLEAN_WEB_URL` to change that URL without changing source. Local builds can override it directly:
+
+```bash
+gradle -p android :app:assembleDebug -PwebAppUrl=https://example.com/is_it_clean/
+```
+
+The Android build uses API 36, Java 17, AGP 8.13.2, and Gradle 8.13. Debug APKs are intentionally sideloadable; store/release signing is a separate credentialed release step.
+
+On iOS, the PWA is the default installable target. There is no separate native iOS codebase by default.
 
 ## Product flow
 
@@ -34,7 +79,7 @@ This repository intentionally contains no OpenRouter/Gemini HTTP client. It disc
 4. `/home/ubuntu/Projects/webapps`;
 5. `/home/ubuntu/personal_projects/webapps`.
 
-The shared provider currently supports multimodal image data URLs and chooses OpenRouter/Gemini according to the `webapps` provider configuration.
+The shared provider supports multimodal image data URLs and chooses OpenRouter/Gemini according to the `webapps` provider configuration.
 
 ## Run locally
 
@@ -46,16 +91,14 @@ export WEBAPPS_ROOT=/path/to/webapps
 python app.py
 ```
 
-Open `http://localhost:8894/`. Camera access requires HTTPS on normal remote origins; localhost is allowed by browsers.
-
-For a production-style process:
+Open `http://localhost:8894/`. For a production-style process:
 
 ```bash
 ./DEPLOY.sh
 ./APP.sh
 ```
 
-`APP.sh` binds to `127.0.0.1:${PORT:-8894}` by default and is intended to sit behind the existing HTTPS/SSO reverse proxy.
+`APP.sh` binds to `127.0.0.1:${PORT:-8894}` by default and is intended to sit behind an HTTPS reverse proxy.
 
 ## Configuration
 
@@ -81,12 +124,15 @@ The model receives a strict prompt with visible-cleanliness anchors from 0–100
 - avoid rewarding clutter that was only relocated;
 - return `comparable=false` when the images cannot support a fair comparison.
 
-The server validates the returned JSON and derives the displayed `improvement` and verdict from the two scores so contradictory model fields cannot leak into the UI.
+The server validates returned JSON and derives the displayed improvement/verdict from the two scores so contradictory model fields cannot leak into the UI.
 
 ## Tests
 
 ```bash
 pytest -q
+node --check static/app.js
+node --check static/pwa.js
+python -m json.tool static/manifest.webmanifest > /dev/null
 ```
 
-GitHub Actions also compiles the Python sources and runs the test suite on every push and pull request.
+GitHub Actions runs those checks on every push and pull request. A separate Android workflow builds the APK on every `master` push.

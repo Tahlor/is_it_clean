@@ -17,6 +17,28 @@ def test_index_serves_camera_app():
     assert response.status_code == 200
     assert b"Is It Clean?" in response.data
     assert b"Start camera" in response.data
+    assert b"manifest.webmanifest" in response.data
+    assert b"installApp" in response.data
+
+
+def test_pwa_manifest_is_served_at_app_root():
+    response = client().get("/manifest.webmanifest")
+    assert response.status_code == 200
+    assert response.mimetype == "application/manifest+json"
+    manifest = response.get_json()
+    assert manifest["name"] == "Is It Clean?"
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "./"
+    assert len(manifest["icons"]) >= 2
+
+
+def test_service_worker_is_root_scoped_and_not_long_cached():
+    response = client().get("/service-worker.js")
+    assert response.status_code == 200
+    assert response.mimetype == "application/javascript"
+    assert response.headers["Service-Worker-Allowed"] == "/"
+    assert "no-cache" in response.headers["Cache-Control"]
+    assert b"is-it-clean-shell" in response.data
 
 
 def test_score_rejects_non_json():

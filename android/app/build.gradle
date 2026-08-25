@@ -1,0 +1,39 @@
+import groovy.json.JsonOutput
+
+plugins {
+    id "com.android.application"
+}
+
+def resolvedWebAppUrl = providers.gradleProperty("webAppUrl")
+        .orElse("https://taylorarchibald.com/is_it_clean/")
+        .get()
+
+if (!resolvedWebAppUrl.startsWith("https://")) {
+    throw new GradleException("webAppUrl must use HTTPS so camera access remains secure")
+}
+
+def ciVersionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+
+android {
+    namespace "com.taylorarchibald.isitclean"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.taylorarchibald.isitclean"
+        minSdk 24
+        targetSdk 36
+        versionCode ciVersionCode
+        versionName "1.0.${ciVersionCode}"
+        buildConfigField "String", "WEB_APP_URL", JsonOutput.toJson(resolvedWebAppUrl)
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
