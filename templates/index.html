@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#142218">
+  <meta name="theme-color" content="#102117">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Is It Clean?">
@@ -12,75 +12,91 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="static/icons/app-icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="static/styles.css">
+  <link rel="stylesheet" href="static/styles.css?v={{ app_version | default('2.1.0') }}">
 </head>
-<body data-app-version="{{ app_version | default('2.0.0') }}">
+<body data-app-version="{{ app_version | default('2.1.0') }}">
   <main class="app-shell">
+    <!-- TOP HEADER -->
     <header id="topbar" class="topbar">
       <div class="brand">
         <div class="brand-row">
-          <p class="eyebrow">Before · Align · Compare</p>
-          <span id="versionBadge" class="version-pill">v{{ app_version | default('2.0.0') }}</span>
+          <span class="brand-dot" aria-hidden="true"></span>
+          <h1>Is It Clean?</h1>
+          <span id="versionBadge" class="version-pill">v{{ app_version | default('2.1.0') }}</span>
         </div>
-        <h1>Is It Clean?</h1>
+        <p id="topbarSubtitle" class="topbar-sub">Multi-room before &amp; after cleanup tracker</p>
       </div>
       <div class="topbar-actions">
         <button id="checkUpdatesBtn" class="secondary small-btn hidden" type="button">Updates</button>
         <button id="installApp" class="secondary install-button hidden" type="button">Install</button>
-        <button id="newRoomTop" class="icon-button hidden" type="button" aria-label="Start a new room" title="New room">↻</button>
+        <button id="backToDashboardTop" class="secondary small-btn hidden" type="button">← All Rooms</button>
       </div>
     </header>
 
-    <!-- 1. INTRO / HOME -->
-    <section id="intro" class="card intro-card">
-      <div class="intro-mark" aria-hidden="true">
-        <svg viewBox="0 0 40 40" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="6" y="8" width="20" height="24" rx="4" opacity="0.45"/>
-          <rect x="14" y="8" width="20" height="24" rx="4"/>
-          <path d="M19 20l3.5 3.5L29 17"/>
-        </svg>
-      </div>
-      <h2>Line up the shot. Fade away the mess.</h2>
-      <p class="intro-lead">Snap a before photo, put your phone away while you clean, then use live edge guides &amp; tilt lock to nail the exact same angle.</p>
-
-      <div class="step-pills" aria-label="How it works">
-        <div class="step-pill"><span>1</span><strong>Snap Before</strong></div>
-        <div class="step-pill"><span>2</span><strong>Align After</strong></div>
-        <div class="step-pill"><span>3</span><strong>Fade &amp; Score</strong></div>
-      </div>
-
-      <div class="intro-cta">
-        <button id="startCamera" class="primary big" type="button">Start camera</button>
-        <button id="openPickerBtn" class="secondary big" type="button">Compare two existing photos</button>
-      </div>
-      <p class="microcopy">Active sessions stay in local browser storage on your device. No photos are stored on the server.</p>
-    </section>
-
-    <!-- 2. CLEANING IN PROGRESS (persisted in IndexedDB) -->
-    <section id="cleaningSection" class="card cleaning-card hidden">
-      <div class="cleaning-header">
-        <div>
-          <p class="eyebrow">Session saved on device</p>
-          <h2>Go clean! Your shot is locked in.</h2>
+    <!-- 1. DASHBOARD HOME (Multi-room Today's Cleanup + Empty State) -->
+    <section id="dashboardSection" class="dashboard-stack">
+      <!-- Summary Hero Bar -->
+      <div class="card hero-bar">
+        <div class="hero-bar-top">
+          <div>
+            <p class="eyebrow" id="todayDateLabel">Today's Cleanup</p>
+            <h2 id="dashboardTitle">Survey &amp; compare rooms</h2>
+            <p id="dashboardSummary" class="hero-sub">Snap before photos of as many areas as you want, assign them, then align &amp; fade the results.</p>
+          </div>
+          <div id="heroStats" class="hero-stats hidden">
+            <div class="stat-box"><strong id="statTotal">0</strong><span>Areas</span></div>
+            <div class="stat-box warn"><strong id="statCleaning">0</strong><span>Cleaning</span></div>
+            <div class="stat-box good"><strong id="statDone">0</strong><span>Done</span></div>
+          </div>
         </div>
-        <div class="timer-pill" id="cleaningTimer">00:00</div>
-      </div>
-      <div class="before-preview-wrap">
-        <img id="cleaningBeforeImg" alt="Saved before photo">
-        <span class="corner-tag">Before</span>
-      </div>
-      <p class="cleaning-note">You can lock your phone or switch apps — your Before photo and tilt angle stay saved until you return.</p>
-      <div class="cleaning-actions">
-        <button id="readyForAfter" class="primary big" type="button">I'm done — Line up After</button>
-        <div class="cleaning-subactions">
-          <button id="retakeBefore" class="secondary" type="button">Retake Before</button>
-          <button id="pickAfterDirect" class="secondary" type="button">Pick After file</button>
-          <button id="discardSession" class="text-button danger-text" type="button">Discard</button>
+
+        <div class="hero-actions">
+          <button id="startCamera" class="primary big" type="button">
+            <span class="btn-icon" aria-hidden="true">＋</span>
+            <span id="startCameraLabel">Start camera</span>
+          </button>
+          <button id="openPickerBtn" class="secondary big" type="button">Compare 2 photos</button>
         </div>
       </div>
+
+      <!-- Empty State Guide (shown when 0 rooms exist) -->
+      <div id="emptyGuide" class="card empty-guide">
+        <div class="step-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <strong>Walk &amp; Snap Before</strong>
+            <p>Survey 1 room or 10 rooms in a row. Tag each room and who’s cleaning it.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <strong>Line Up the Shot</strong>
+            <p>Live cyan edge outlines, tilt reticle, and auto-lock help you match the exact angle.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <strong>Fade &amp; Compare</strong>
+            <p>Slide transparency from Before to After and compare local CV vs. Blind AI scores.</p>
+          </div>
+        </div>
+        <p class="microcopy">All rooms and photos stay locally on your device in browser storage until you delete them.</p>
+      </div>
+
+      <!-- Filter Bar & Room List (shown when >= 1 room exists) -->
+      <div id="roomsPanel" class="rooms-panel hidden">
+        <div class="rooms-toolbar">
+          <div class="filter-tabs" role="tablist" aria-label="Filter rooms">
+            <button class="filter-tab active" type="button" data-filter="all" role="tab" aria-selected="true">All</button>
+            <button class="filter-tab" type="button" data-filter="cleaning" role="tab" aria-selected="false">Cleaning</button>
+            <button class="filter-tab" type="button" data-filter="done" role="tab" aria-selected="false">Done</button>
+          </div>
+          <button id="clearDoneBtn" class="text-button small-link hidden" type="button">Clear done</button>
+        </div>
+
+        <div id="roomGroups" class="room-groups"></div>
+      </div>
     </section>
 
-    <!-- 3. FULL-BLEED CAMERA & ALIGNMENT HUD -->
+    <!-- 2. FULL-BLEED CAMERA & ALIGNMENT HUD -->
     <section id="cameraSection" class="camera-hud hidden" aria-label="Camera viewfinder">
       <div id="cameraStage" class="camera-stage">
         <video id="camera" playsinline autoplay muted></video>
@@ -149,13 +165,16 @@
       </div>
     </section>
 
-    <!-- 4. INSTANT COMPARISON STUDIO + MULTIDIMENSIONAL SCORE LAB -->
+    <!-- 3. INSTANT LAYERED COMPARISON STUDIO + MULTIDIMENSIONAL SCORE LAB -->
     <section id="result" class="result-stack hidden" aria-live="polite">
       <div class="card studio-card">
         <div class="studio-head">
-          <div>
-            <p class="eyebrow">Layered Comparison</p>
-            <h3>Before ↔ After</h3>
+          <div class="studio-title-wrap">
+            <div class="studio-title-row">
+              <h2 id="studioRoomName">Room Comparison</h2>
+              <span id="studioAssigneeBadge" class="person-pill hidden"></span>
+            </div>
+            <p id="studioTimestamp" class="studio-meta">Layered Before ↔ After</p>
           </div>
           <button id="warpToggleBtn" class="chip-btn active" type="button" title="Toggle homography alignment warp">Aligned ✓</button>
         </div>
@@ -177,7 +196,6 @@
           <button class="mode-tab" type="button" data-mode="heatmap" role="tab" aria-selected="false">Heatmap</button>
         </div>
 
-        <!-- Fade controls -->
         <div id="fadeControls" class="mode-panel">
           <div class="slider-row">
             <span class="slider-label">Before</span>
@@ -192,7 +210,6 @@
           </div>
         </div>
 
-        <!-- Split controls -->
         <div id="splitControls" class="mode-panel hidden">
           <div class="slider-row">
             <span class="slider-label">Before</span>
@@ -202,7 +219,6 @@
           <p class="panel-tip">Drag directly across the photo or slide above.</p>
         </div>
 
-        <!-- Flicker controls -->
         <div id="flickerControls" class="mode-panel hidden">
           <div class="flicker-bar">
             <button id="flickerHoldBtn" class="primary" type="button">Hold for Before</button>
@@ -211,7 +227,6 @@
           <p class="panel-tip">Tap or press-and-hold the photo to rapidly flash between Before and After.</p>
         </div>
 
-        <!-- Heatmap controls -->
         <div id="heatmapControls" class="mode-panel hidden">
           <div class="slider-row">
             <span class="slider-label">Photo</span>
@@ -232,7 +247,6 @@
           <span id="roomType" class="chip-muted">Measuring…</span>
         </div>
 
-        <!-- Async AI Semantic Score Banner -->
         <div id="aiPanel" class="ai-panel">
           <div id="aiLoading" class="ai-loading">
             <div class="spinner-sm" aria-hidden="true"></div>
@@ -264,7 +278,6 @@
           </div>
         </div>
 
-        <!-- Instant Local CV Metrics Grid -->
         <div class="metrics-section">
           <p class="section-label">Instant Local Computer Vision Metrics</p>
           <div class="metrics-grid">
@@ -306,13 +319,11 @@
           </div>
         </div>
 
-        <!-- AI Rubric Breakdown -->
         <div id="rubricSection" class="rubric-section hidden">
           <p class="section-label">Blind A/B Semantic Rubric</p>
           <div id="rubricList" class="rubric-list"></div>
         </div>
 
-        <!-- What got cleaner & What's left -->
         <div id="notesSection" class="notes-grid hidden">
           <div id="cleanerNotesWrap" class="note-box good hidden">
             <h4>What got cleaner</h4>
@@ -327,53 +338,100 @@
 
       <div class="result-actions">
         <button id="retakeAfter" class="secondary big" type="button">Retake After</button>
-        <button id="newRoom" class="primary big" type="button">New Room</button>
+        <button id="backToDashboardBtn" class="primary big" type="button">← Back to Rooms</button>
       </div>
     </section>
 
-    <!-- ERROR CARD -->
+    <!-- ERROR CARD (with exact reason + Native Camera Capture fallback) -->
     <section id="errorCard" class="card error-card hidden" role="alert">
-      <h2>Couldn't open camera</h2>
+      <h2>Camera couldn't start</h2>
       <p id="errorText"></p>
       <div class="error-actions">
-        <button id="errorBack" class="secondary" type="button">Back</button>
-        <button id="errorPickFiles" class="primary" type="button">Pick photos instead</button>
+        <button id="errorNativeCam" class="primary" type="button">Use phone camera app</button>
+        <button id="errorPickFiles" class="secondary" type="button">Pick from gallery</button>
+        <button id="errorBack" class="text-button" type="button">Back to Rooms</button>
       </div>
     </section>
   </main>
 
-  <!-- FILE PICKER MODAL (Desktop / Existing Photos Fallback) -->
+  <!-- QUICK-TAG ROOM MODAL (After taking a Before photo or editing a room) -->
+  <div id="tagModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tagModalTitle">
+    <div class="modal-card tag-modal-card">
+      <div class="modal-head">
+        <h3 id="tagModalTitle">Name this area</h3>
+        <button id="closeTagModal" class="icon-button" type="button" aria-label="Cancel">✕</button>
+      </div>
+
+      <div class="tag-preview-row">
+        <img id="tagPreviewImg" alt="Captured before photo preview">
+        <div class="tag-inputs">
+          <label class="field-label" for="roomNameInput">Room / Area</label>
+          <input id="roomNameInput" class="text-input" type="text" placeholder="e.g. Kitchen, Sam's Room" maxlength="48">
+          <label class="field-label" for="assigneeInput">Assigned to (optional)</label>
+          <input id="assigneeInput" class="text-input" type="text" placeholder="e.g. Sam, Maya" maxlength="32">
+        </div>
+      </div>
+
+      <div class="preset-section">
+        <span class="preset-label">Quick room</span>
+        <div class="chip-wrap" id="roomPresets">
+          <button class="preset-chip" type="button" data-room="Kitchen">Kitchen</button>
+          <button class="preset-chip" type="button" data-room="Living Room">Living Room</button>
+          <button class="preset-chip" type="button" data-room="Bedroom">Bedroom</button>
+          <button class="preset-chip" type="button" data-room="Playroom">Playroom</button>
+          <button class="preset-chip" type="button" data-room="Bathroom">Bathroom</button>
+          <button class="preset-chip" type="button" data-room="Desk">Desk</button>
+        </div>
+      </div>
+
+      <div id="peoplePresetWrap" class="preset-section hidden">
+        <span class="preset-label">Recent people</span>
+        <div class="chip-wrap" id="peoplePresets"></div>
+      </div>
+
+      <div class="tag-actions">
+        <button id="saveAndAnotherBtn" class="secondary big" type="button">Save &amp; Survey Another</button>
+        <button id="saveRoomBtn" class="primary big" type="button">Save Room</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FILE PICKER MODAL (Compare 2 Existing Photos) -->
   <div id="fileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fileModalTitle">
     <div class="modal-card">
       <div class="modal-head">
         <h3 id="fileModalTitle">Compare two photos</h3>
         <button id="closeFileModal" class="icon-button" type="button" aria-label="Close">✕</button>
       </div>
-      <p class="modal-sub">Upload a Before and After photo of the same room. We’ll auto-align them and open the Fade studio.</p>
+      <div class="modal-fields-row">
+        <input id="fileRoomName" class="text-input" type="text" placeholder="Room name (optional)" maxlength="48">
+        <input id="fileAssignee" class="text-input" type="text" placeholder="Person (optional)" maxlength="32">
+      </div>
       <div class="file-slots">
         <label class="file-slot">
           <input id="beforeFileInput" type="file" accept="image/*" class="sr-only">
           <span class="slot-badge">Before</span>
           <img id="beforeFilePreview" class="hidden" alt="Selected before preview">
-          <span id="beforeFileLabel" class="slot-text">Tap to choose Before photo</span>
+          <span id="beforeFileLabel" class="slot-text">Tap to choose Before</span>
         </label>
         <label class="file-slot">
           <input id="afterFileInput" type="file" accept="image/*" class="sr-only">
           <span class="slot-badge">After</span>
           <img id="afterFilePreview" class="hidden" alt="Selected after preview">
-          <span id="afterFileLabel" class="slot-text">Tap to choose After photo</span>
+          <span id="afterFileLabel" class="slot-text">Tap to choose After</span>
         </label>
       </div>
       <button id="compareFilesBtn" class="primary big" type="button" disabled>Align &amp; Compare</button>
     </div>
   </div>
 
-  <!-- Hidden single-file input for camera HUD file button -->
+  <!-- Hidden file/camera inputs -->
   <input id="singleFileInput" type="file" accept="image/*" class="sr-only">
+  <input id="nativeCameraInput" type="file" accept="image/*" capture="environment" class="sr-only">
   <canvas id="workCanvas" class="hidden-canvas"></canvas>
 
   <script async src="https://docs.opencv.org/4.10.0/opencv.js" id="opencvScript"></script>
-  <script defer src="static/app.js"></script>
-  <script defer src="static/pwa.js" data-sw-url="service-worker.js"></script>
+  <script defer src="static/app.js?v={{ app_version | default('2.1.0') }}"></script>
+  <script defer src="static/pwa.js?v={{ app_version | default('2.1.0') }}" data-sw-url="service-worker.js"></script>
 </body>
 </html>

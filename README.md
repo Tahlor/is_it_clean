@@ -51,9 +51,9 @@ On iOS, the PWA is the default installable target. There is no separate native i
 
 ## Product flow
 
-1. Start the full-bleed camera HUD and take **Before** (saved locally in IndexedDB along with phone tilt/roll so you can lock your phone and clean).
-2. Clean the room.
-3. Tap **I'm done — Line up After**. Use **Edge Outlines**, **Ghost** (with opacity slider), **Hold-to-Flicker**, a **60fps IMU tilt reticle**, and live OpenCV homography guidance (with optional steady-lock auto-snap) to match the original shot.
+1. Open **Today's Cleanup** dashboard and tap **Start camera** / **Survey new room** to snap a **Before** photo, tag the room name & person (e.g. `Kitchen` · `Sam`), and optionally tap **Save & Survey Another** to walk around surveying multiple rooms in a row.
+2. All active rooms and before photos stay saved locally in IndexedDB on your device so you can lock your phone and clean.
+3. Return to the dashboard and tap **Line up After** on any room. Use **Edge Outlines**, **Ghost** (with opacity slider), **Hold-to-Flicker**, a **60fps IMU tilt reticle**, and live OpenCV homography guidance (with optional steady-lock auto-snap) to match the original shot.
 4. Immediately explore the **Layered Comparison Studio** (no waiting for an API call):
    - **Fade** (0–100% transparency crossfade slider + quick-jump & hold-to-peek)
    - **Split** (draggable vertical wipe)
@@ -62,8 +62,9 @@ On iOS, the PWA is the default installable target. There is no separate native i
 5. Inspect the **Multidimensional Score Lab**:
    - Instant local CV metrics (**Edge Reduction**, **High-Freq Noise Reduction**, **Open Surface Gain**, **Visual Change %**)
    - Async **Blind A/B Vision AI Rubric** (randomly swaps Image A/B server-side to eliminate confirmation bias; scores Floors, Surfaces, Linens, Trash/Dishes, and Organization).
+6. Tap **← Back to Rooms** to switch between any of today's rooms and revisit completed comparisons anytime.
 
-Active sessions stay in local browser storage on your device. No photos are persisted on the server.
+All rooms and photos stay in local browser storage on your device. No photos are persisted on the server.
 
 ## Why two systems?
 

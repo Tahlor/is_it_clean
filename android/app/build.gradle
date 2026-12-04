@@ -16,7 +16,7 @@ def resolvedUpdateManifestUrl = providers.gradleProperty("updateManifestUrl")
         .orElse("https://data.taylorarchibald.com/6524483ea6dcbf7a346ee6f1bb94f500dc59769e20392e7f/is_it_clean/release.json")
         .get()
 
-def baseVersionCode = 2
+def baseVersionCode = 3
 def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0") as int
 def resolvedVersionCode = Math.max(baseVersionCode, ciRunNumber)
 
@@ -29,7 +29,7 @@ android {
         minSdk 24
         targetSdk 36
         versionCode resolvedVersionCode
-        versionName "2.0.0"
+        versionName "2.1.0"
         buildConfigField "String", "WEB_APP_URL", JsonOutput.toJson(resolvedWebAppUrl)
         buildConfigField "String", "UPDATE_MANIFEST_URL", JsonOutput.toJson(resolvedUpdateManifestUrl)
     }

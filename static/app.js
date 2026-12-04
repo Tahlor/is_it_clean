@@ -7,19 +7,23 @@
     topbar: $("topbar"),
     versionBadge: $("versionBadge"),
     checkUpdatesBtn: $("checkUpdatesBtn"),
-    newRoomTop: $("newRoomTop"),
+    backToDashboardTop: $("backToDashboardTop"),
 
-    intro: $("intro"),
+    dashboardSection: $("dashboardSection"),
+    todayDateLabel: $("todayDateLabel"),
+    dashboardTitle: $("dashboardTitle"),
+    dashboardSummary: $("dashboardSummary"),
+    heroStats: $("heroStats"),
+    statTotal: $("statTotal"),
+    statCleaning: $("statCleaning"),
+    statDone: $("statDone"),
     startCamera: $("startCamera"),
+    startCameraLabel: $("startCameraLabel"),
     openPickerBtn: $("openPickerBtn"),
-
-    cleaningSection: $("cleaningSection"),
-    cleaningTimer: $("cleaningTimer"),
-    cleaningBeforeImg: $("cleaningBeforeImg"),
-    readyForAfter: $("readyForAfter"),
-    retakeBefore: $("retakeBefore"),
-    pickAfterDirect: $("pickAfterDirect"),
-    discardSession: $("discardSession"),
+    emptyGuide: $("emptyGuide"),
+    roomsPanel: $("roomsPanel"),
+    clearDoneBtn: $("clearDoneBtn"),
+    roomGroups: $("roomGroups"),
 
     cameraSection: $("cameraSection"),
     cameraStage: $("cameraStage"),
@@ -47,6 +51,9 @@
     cameraHint: $("cameraHint"),
 
     result: $("result"),
+    studioRoomName: $("studioRoomName"),
+    studioAssigneeBadge: $("studioAssigneeBadge"),
+    studioTimestamp: $("studioTimestamp"),
     warpToggleBtn: $("warpToggleBtn"),
     comparison: $("comparison"),
     beforeImage: $("beforeImage"),
@@ -103,15 +110,29 @@
     whatsLeft: $("whatsLeft"),
 
     retakeAfter: $("retakeAfter"),
-    newRoom: $("newRoom"),
+    backToDashboardBtn: $("backToDashboardBtn"),
 
     errorCard: $("errorCard"),
     errorText: $("errorText"),
-    errorBack: $("errorBack"),
+    errorNativeCam: $("errorNativeCam"),
     errorPickFiles: $("errorPickFiles"),
+    errorBack: $("errorBack"),
+
+    tagModal: $("tagModal"),
+    tagModalTitle: $("tagModalTitle"),
+    closeTagModal: $("closeTagModal"),
+    tagPreviewImg: $("tagPreviewImg"),
+    roomNameInput: $("roomNameInput"),
+    assigneeInput: $("assigneeInput"),
+    peoplePresetWrap: $("peoplePresetWrap"),
+    peoplePresets: $("peoplePresets"),
+    saveAndAnotherBtn: $("saveAndAnotherBtn"),
+    saveRoomBtn: $("saveRoomBtn"),
 
     fileModal: $("fileModal"),
     closeFileModal: $("closeFileModal"),
+    fileRoomName: $("fileRoomName"),
+    fileAssignee: $("fileAssignee"),
     beforeFileInput: $("beforeFileInput"),
     afterFileInput: $("afterFileInput"),
     beforeFilePreview: $("beforeFilePreview"),
@@ -120,6 +141,7 @@
     afterFileLabel: $("afterFileLabel"),
     compareFilesBtn: $("compareFilesBtn"),
     singleFileInput: $("singleFileInput"),
+    nativeCameraInput: $("nativeCameraInput"),
   };
 
   const CAPTURE_MAX = 1280;
@@ -127,16 +149,24 @@
   const METRIC_MAX = 420;
   const RING_CIRCUMFERENCE = 251.33;
   const DB_NAME = "is_it_clean_db";
-  const DB_STORE = "sessions";
+  const DB_VERSION = 2;
+  const ROOMS_STORE = "rooms";
 
   const state = {
+    rooms: [],
+    filter: "all", // all | cleaning | done
+    activeRoomId: null,
+    pendingTagDraft: null, // { id?, beforeCanvas, beforeDataUrl, orientation, isEdit }
+    cameraTargetMode: "new-before", // new-before | retake-before | after
+    cameraTargetRoomId: null,
+
     stream: null,
     facingMode: "environment",
-    phase: "intro", // intro | cleaning | camera-before | camera-after | result | error
+    phase: "dashboard", // dashboard | camera-before | camera-after | result | error
+
     beforeCanvas: null,
     beforeEdgeCanvas: null,
-    beforeCreatedAt: null,
-    beforeOrientation: null, // { beta, gamma }
+    beforeOrientation: null,
     liveOrientation: null,
     afterCanvas: null,
     alignedCanvas: null,
@@ -151,12 +181,13 @@
     lastAlignment: null,
     steadyTicks: 0,
     autoSnap: true,
-    overlayMode: "edges", // edges | ghost | flicker
+    overlayMode: "edges",
     overlayOpacity: 0.65,
     hudPeeking: false,
     hudRafId: null,
-    cleaningTimerId: null,
-    studioMode: "fade", // fade | split | flicker | heatmap
+    dashboardTickerId: null,
+
+    studioMode: "fade",
     fadeValue: 100,
     splitValue: 50,
     heatmapOpacity: 0.75,
@@ -164,9 +195,10 @@
     autoBlinkId: null,
     blinkShowingBefore: false,
     aiAbortController: null,
+
     pickerBeforeCanvas: null,
     pickerAfterCanvas: null,
-    singleFileTarget: null, // "before" | "after"
+    singleFileTarget: null, // { mode: "new-before"|"retake-before"|"after", roomId? }
   };
 
   function show(el, yes = true) {
@@ -175,6 +207,10 @@
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function uid() {
+    return "rm_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
   }
 
   function flash() {
@@ -189,16 +225,45 @@
     } catch (_) { /* ignore */ }
   }
 
-  /* -------------------- IndexedDB Persistence -------------------- */
+  function isToday(ts) {
+    const d = new Date(ts);
+    const now = new Date();
+    return d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+  }
+
+  function formatElapsed(ts) {
+    const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (sec < 60) return `${sec}s`;
+    const mins = Math.floor(sec / 60);
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+  }
+
+  function formatTime(ts) {
+    try {
+      return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function getRoom(id) {
+    return state.rooms.find((r) => r.id === id) || null;
+  }
+
+  /* -------------------- IndexedDB Multi-Room Store -------------------- */
 
   function openDb() {
     return new Promise((resolve, reject) => {
       if (!window.indexedDB) return resolve(null);
-      const req = indexedDB.open(DB_NAME, 1);
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(DB_STORE)) {
-          db.createObjectStore(DB_STORE, { keyPath: "id" });
+        if (!db.objectStoreNames.contains(ROOMS_STORE)) {
+          db.createObjectStore(ROOMS_STORE, { keyPath: "id" });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -206,57 +271,94 @@
     });
   }
 
-  async function saveActiveSession() {
-    if (!state.beforeCanvas) return;
+  async function dbGetAllRooms() {
+    try {
+      const db = await openDb();
+      if (!db) return [];
+      const rooms = await new Promise((resolve, reject) => {
+        const tx = db.transaction(ROOMS_STORE, "readonly");
+        const req = tx.objectStore(ROOMS_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+
+      // Seamless one-time migration from v1 single "sessions" store if present
+      if (rooms.length === 0 && db.objectStoreNames.contains("sessions")) {
+        try {
+          const legacy = await new Promise((resolve) => {
+            const tx = db.transaction("sessions", "readonly");
+            const req = tx.objectStore("sessions").get("active");
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          });
+          if (legacy && legacy.beforeDataUrl) {
+            const migrated = {
+              id: uid(),
+              name: "Room 1",
+              assignee: "",
+              status: "cleaning",
+              createdAt: legacy.createdAt || Date.now(),
+              completedAt: null,
+              beforeDataUrl: legacy.beforeDataUrl,
+              afterDataUrl: null,
+              alignedDataUrl: null,
+              warpValid: false,
+              orientation: legacy.orientation || null,
+              cvMetrics: null,
+              aiResult: null,
+            };
+            await dbPutRoom(migrated);
+            rooms.push(migrated);
+          }
+        } catch (_) { /* ignore migration errors */ }
+      }
+
+      return rooms.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function dbPutRoom(room) {
     try {
       const db = await openDb();
       if (!db) return;
-      const dataUrl = canvasDataUrl(state.beforeCanvas, 0.9);
-      const record = {
-        id: "active",
-        beforeDataUrl: dataUrl,
-        width: state.beforeCanvas.width,
-        height: state.beforeCanvas.height,
-        orientation: state.beforeOrientation,
-        createdAt: state.beforeCreatedAt || Date.now(),
-      };
       await new Promise((resolve, reject) => {
-        const tx = db.transaction(DB_STORE, "readwrite");
-        tx.objectStore(DB_STORE).put(record);
+        const tx = db.transaction(ROOMS_STORE, "readwrite");
+        tx.objectStore(ROOMS_STORE).put(room);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
     } catch (err) {
-      console.warn("Could not persist session locally", err);
+      console.warn("Could not save room to IndexedDB", err);
     }
   }
 
-  async function loadActiveSession() {
-    try {
-      const db = await openDb();
-      if (!db) return null;
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(DB_STORE, "readonly");
-        const req = tx.objectStore(DB_STORE).get("active");
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-    } catch (_) {
-      return null;
-    }
-  }
-
-  async function clearActiveSession() {
+  async function dbDeleteRoom(id) {
     try {
       const db = await openDb();
       if (!db) return;
       await new Promise((resolve) => {
-        const tx = db.transaction(DB_STORE, "readwrite");
-        tx.objectStore(DB_STORE).delete("active");
+        const tx = db.transaction(ROOMS_STORE, "readwrite");
+        tx.objectStore(ROOMS_STORE).delete(id);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       });
     } catch (_) { /* ignore */ }
+  }
+
+  async function upsertRoom(room) {
+    const idx = state.rooms.findIndex((r) => r.id === room.id);
+    if (idx >= 0) state.rooms[idx] = room;
+    else state.rooms.unshift(room);
+    state.rooms.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    await dbPutRoom(room);
+  }
+
+  async function removeRoom(id) {
+    state.rooms = state.rooms.filter((r) => r.id !== id);
+    await dbDeleteRoom(id);
+    renderDashboard();
   }
 
   /* -------------------- Image & Canvas Helpers -------------------- */
@@ -300,7 +402,7 @@
   function canvasFromVideo(maxDim = CAPTURE_MAX) {
     const vw = els.camera.videoWidth;
     const vh = els.camera.videoHeight;
-    if (!vw || !vh) throw new Error("Camera is not ready");
+    if (!vw || !vh) throw new Error("Camera frame is not ready yet");
     const scale = Math.min(1, maxDim / Math.max(vw, vh));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(vw * scale));
@@ -327,14 +429,10 @@
     return out;
   }
 
-  function canvasDataUrl(canvas, quality = 0.88) {
+  function canvasDataUrl(canvas, quality = 0.85) {
     return canvas.toDataURL("image/jpeg", quality);
   }
 
-  /**
-   * Pure-JS fast Sobel edge-outline generator with transparent background.
-   * Works instantly even before OpenCV.js finishes loading.
-   */
   function buildEdgeOutlineCanvas(sourceCanvas) {
     const small = scaledCanvas(sourceCanvas, 640);
     const w = small.width;
@@ -353,7 +451,6 @@
     const outImg = octx.createImageData(w, h);
     const dst = outImg.data;
 
-    // Sobel magnitude + adaptive threshold
     const mags = new Float32Array(w * h);
     let sum = 0;
     for (let y = 1; y < h - 1; y++) {
@@ -379,7 +476,6 @@
       const m = mags[i];
       if (m > thresh) {
         const alpha = Math.min(255, Math.round(((m - thresh) / (thresh * 1.4)) * 255));
-        // Crisp cyan-emerald structural line
         dst[p] = 74;
         dst[p + 1] = 245;
         dst[p + 2] = 178;
@@ -390,7 +486,7 @@
     return out;
   }
 
-  /* -------------------- OpenCV Loader & Registration -------------------- */
+  /* -------------------- OpenCV Registration -------------------- */
 
   async function waitForOpenCv(timeoutMs = 10000) {
     if (state.cv && typeof state.cv.Mat === "function") return state.cv;
@@ -453,31 +549,23 @@
     if (!h || h.length < 9 || !h.every(Number.isFinite)) return false;
     const det = h[0] * h[4] - h[1] * h[3];
     if (det <= 0.15 || det >= 6.5) return false;
-    // Project 4 corners of after into before space and check convexity + bounds
     const pts = [
-      [0, 0],
-      [aw, 0],
-      [aw, ah],
-      [0, ah],
+      [0, 0], [aw, 0], [aw, ah], [0, ah],
     ].map(([x, y]) => {
       const den = h[6] * x + h[7] * y + h[8];
       if (Math.abs(den) < 1e-6) return null;
       return [(h[0] * x + h[1] * y + h[2]) / den, (h[3] * x + h[4] * y + h[5]) / den];
     });
     if (pts.some((p) => !p)) return false;
-    // All cross products must have the same sign (convex quad)
     let sign = 0;
     for (let i = 0; i < 4; i++) {
-      const p0 = pts[i];
-      const p1 = pts[(i + 1) % 4];
-      const p2 = pts[(i + 2) % 4];
+      const p0 = pts[i], p1 = pts[(i + 1) % 4], p2 = pts[(i + 2) % 4];
       const cross = (p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0]);
       if (Math.abs(cross) < 1e-3) return false;
       const s = cross > 0 ? 1 : -1;
       if (sign === 0) sign = s;
       else if (sign !== s) return false;
     }
-    // Ensure corners aren't flying off to infinity
     for (const [x, y] of pts) {
       if (x < -bw * 1.5 || x > bw * 2.5 || y < -bh * 1.5 || y > bh * 2.5) return false;
     }
@@ -485,8 +573,7 @@
   }
 
   function describeTransform(h, bw, bh, aw, ah, matches, inliers) {
-    const cx = aw / 2;
-    const cy = ah / 2;
+    const cx = aw / 2, cy = ah / 2;
     const den = h[6] * cx + h[7] * cy + h[8];
     const px = (h[0] * cx + h[1] * cy + h[2]) / den;
     const py = (h[3] * cx + h[4] * cy + h[5]) / den;
@@ -505,27 +592,13 @@
     score *= Math.min(1, 0.55 + inlierRatio * 0.9);
     if (inliers < 8) score *= 0.45;
 
-    // Normalized projected quad of the current frame in Before coordinates (0..1)
-    const quad = [
-      [0, 0],
-      [aw, 0],
-      [aw, ah],
-      [0, ah],
-    ].map(([x, y]) => {
+    const quad = [[0, 0], [aw, 0], [aw, ah], [0, ah]].map(([x, y]) => {
       const d = h[6] * x + h[7] * y + h[8];
       return [(h[0] * x + h[1] * y + h[2]) / (d * bw), (h[3] * x + h[4] * y + h[5]) / (d * bh)];
     });
 
     return {
-      dx,
-      dy,
-      scale,
-      angle,
-      perspective,
-      matches,
-      inliers,
-      inlierRatio,
-      quad,
+      dx, dy, scale, angle, perspective, matches, inliers, inlierRatio, quad,
       score: Math.max(0, Math.min(100, Math.round(score))),
     };
   }
@@ -534,9 +607,7 @@
     const cv = state.cv;
     const matcher = new cv.BFMatcher(cv.NORM_HAMMING, true);
     const matches = new cv.DMatchVector();
-    let src = null;
-    let dst = null;
-    let H = null;
+    let src = null, dst = null, H = null;
     try {
       if (before.descriptors.empty() || after.descriptors.empty()) return null;
       matcher.match(before.descriptors, after.descriptors, matches);
@@ -549,8 +620,7 @@
       kept.splice(120);
       if (kept.length < 8) return null;
 
-      const afterPts = [];
-      const beforePts = [];
+      const afterPts = [], beforePts = [];
       for (const m of kept) {
         const bp = before.keypoints.get(m.queryIdx).pt;
         const ap = after.keypoints.get(m.trainIdx).pt;
@@ -566,8 +636,7 @@
 
       let inliers = 0;
       for (let i = 0; i < kept.length; i++) {
-        const x = afterPts[i * 2];
-        const y = afterPts[i * 2 + 1];
+        const x = afterPts[i * 2], y = afterPts[i * 2 + 1];
         const den = h[6] * x + h[7] * y + h[8];
         if (Math.abs(den) < 1e-8) continue;
         const px = (h[0] * x + h[1] * y + h[2]) / den;
@@ -630,13 +699,9 @@
     const H = cv.matFromArray(3, 3, cv.CV_64F, fullH);
     try {
       cv.warpPerspective(
-        src,
-        dst,
-        H,
+        src, dst, H,
         new cv.Size(beforeCanvas.width, beforeCanvas.height),
-        cv.INTER_LINEAR,
-        cv.BORDER_CONSTANT,
-        new cv.Scalar(0, 0, 0, 255)
+        cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0, 0, 0, 255)
       );
       const canvas = document.createElement("canvas");
       canvas.width = beforeCanvas.width;
@@ -652,10 +717,6 @@
 
   /* -------------------- Local Multidimensional CV Metrics -------------------- */
 
-  /**
-   * Computes exposure-normalized multidimensional CV cleanliness metrics
-   * and a visual change heatmap in pure JS/Canvas (works with or without OpenCV!).
-   */
   function computeLocalMetricsAndHeatmap(beforeCanvas, afterCanvas) {
     const bSmall = scaledCanvas(beforeCanvas, METRIC_MAX);
     const w = bSmall.width;
@@ -673,10 +734,7 @@
     const aGray = new Float32Array(n);
     const valid = new Uint8Array(n);
 
-    // Valid overlap mask: exclude pure black warped borders in afterCanvas
-    let validCount = 0;
-    let bSum = 0;
-    let aSum = 0;
+    let validCount = 0, bSum = 0, aSum = 0;
     for (let i = 0, p = 0; i < n; i++, p += 4) {
       const bg = 0.299 * bData[p] + 0.587 * bData[p + 1] + 0.114 * bData[p + 2];
       const ag = 0.299 * aData[p] + 0.587 * aData[p + 1] + 0.114 * aData[p + 2];
@@ -695,11 +753,9 @@
       validCount = n;
     }
 
-    // Photometric normalization (match after mean & std luminance to before)
     const bMean = bSum / validCount;
     const aMean = aSum / validCount;
-    let bVar = 0;
-    let aVar = 0;
+    let bVar = 0, aVar = 0;
     for (let i = 0; i < n; i++) {
       if (!valid[i]) continue;
       const db = bGray[i] - bMean;
@@ -716,16 +772,7 @@
       aNorm[i] = Math.max(0, Math.min(255, (aGray[i] - aMean) * gain + bMean));
     }
 
-    // Compute Edge Density (Sobel), High-Freq Energy (Laplacian), Open Surface (low gradient), & Change Diff
-    let bEdges = 0;
-    let aEdges = 0;
-    let bHf = 0;
-    let aHf = 0;
-    let bOpen = 0;
-    let aOpen = 0;
-    let innerCount = 0;
-    let changedCount = 0;
-
+    let bEdges = 0, aEdges = 0, bHf = 0, aHf = 0, bOpen = 0, aOpen = 0, innerCount = 0, changedCount = 0;
     const heatCanvas = document.createElement("canvas");
     heatCanvas.width = w;
     heatCanvas.height = h;
@@ -740,13 +787,11 @@
         if (!valid[i] || !valid[i - 1] || !valid[i + 1] || !valid[i - w] || !valid[i + w]) continue;
         innerCount++;
 
-        // Before Sobel & Laplacian
         const bgx = -bGray[i - w - 1] + bGray[i - w + 1] - 2 * bGray[i - 1] + 2 * bGray[i + 1] - bGray[i + w - 1] + bGray[i + w + 1];
         const bgy = -bGray[i - w - 1] - 2 * bGray[i - w] - bGray[i - w + 1] + bGray[i + w - 1] + 2 * bGray[i + w] + bGray[i + w + 1];
         const bMag = Math.abs(bgx) + Math.abs(bgy);
         const bLap = Math.abs(4 * bGray[i] - bGray[i - 1] - bGray[i + 1] - bGray[i - w] - bGray[i + w]);
 
-        // After (normalized) Sobel & Laplacian
         const agx = -aNorm[i - w - 1] + aNorm[i - w + 1] - 2 * aNorm[i - 1] + 2 * aNorm[i + 1] - aNorm[i + w - 1] + aNorm[i + w + 1];
         const agy = -aNorm[i - w - 1] - 2 * aNorm[i - w] - aNorm[i - w + 1] + aNorm[i + w - 1] + 2 * aNorm[i + w] + aNorm[i + w + 1];
         const aMag = Math.abs(agx) + Math.abs(agy);
@@ -759,7 +804,6 @@
         bHf += bLap;
         aHf += aLap;
 
-        // Exposure-normalized pixel difference (combining luma + chroma)
         const p = i * 4;
         const lDiff = Math.abs(bGray[i] - aNorm[i]);
         const cDiff = (Math.abs(bData[p] - aData[p]) + Math.abs(bData[p + 1] - aData[p + 1]) + Math.abs(bData[p + 2] - aData[p + 2])) / 3;
@@ -768,7 +812,6 @@
         if (diff > 26) {
           changedCount++;
           const t = Math.min(1, (diff - 26) / 75);
-          // Warm amber -> magenta -> bright cyan-white heatmap palette
           hDst[p] = Math.round(255 * Math.min(1, t * 1.6));
           hDst[p + 1] = Math.round(220 * (1 - Math.abs(t - 0.45) * 1.8));
           hDst[p + 2] = Math.round(60 + 195 * Math.max(0, 1 - t * 1.4));
@@ -778,7 +821,6 @@
     }
     hCtx.putImageData(heatImg, 0, 0);
 
-    // Upscale heatmap smoothly to match beforeCanvas dimensions
     const fullHeat = document.createElement("canvas");
     fullHeat.width = beforeCanvas.width;
     fullHeat.height = beforeCanvas.height;
@@ -798,7 +840,6 @@
     const bOpenPct = (bOpen / denom) * 100;
     const aOpenPct = (aOpen / denom) * 100;
     const openSurfaceGainPts = Math.round(aOpenPct - bOpenPct);
-
     const changedPercent = Math.min(100, Math.round((changedCount / denom) * 100));
 
     return {
@@ -821,41 +862,88 @@
     if (!state.liveOrientation) {
       state.liveOrientation = { beta: event.beta, gamma: event.gamma };
     } else {
-      // Smooth EMA
       state.liveOrientation.beta = state.liveOrientation.beta * 0.72 + event.beta * 0.28;
       state.liveOrientation.gamma = state.liveOrientation.gamma * 0.72 + event.gamma * 0.28;
     }
   }
 
-  async function enableOrientationSensor() {
+  function enableOrientationSensorNonBlocking() {
     try {
-      if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
-        const res = await DeviceOrientationEvent.requestPermission();
-        if (res !== "granted") return;
+      if (typeof DeviceOrientationEvent === "undefined") return;
+      if (typeof DeviceOrientationEvent.requestPermission === "function") {
+        // Fire-and-forget inside user gesture without blocking getUserMedia
+        DeviceOrientationEvent.requestPermission()
+          .then((res) => {
+            if (res === "granted") {
+              window.removeEventListener("deviceorientation", onDeviceOrientation);
+              window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
+            }
+          })
+          .catch(() => {});
+      } else {
+        window.removeEventListener("deviceorientation", onDeviceOrientation);
+        window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
       }
-      window.removeEventListener("deviceorientation", onDeviceOrientation);
-      window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
-    } catch (_) { /* sensor optional */ }
+    } catch (_) { /* optional */ }
   }
 
-  /* -------------------- Camera & Alignment HUD -------------------- */
+  /* -------------------- Camera Stream (Robust & Unhidden First!) -------------------- */
 
   async function openCameraStream() {
     stopStream();
-    state.stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: { ideal: state.facingMode },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
-      },
-    });
-    els.camera.srcObject = state.stream;
+
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      throw new Error("This browser does not expose camera access on this page (HTTPS required).");
+    }
+
+    const attempts = [
+      { audio: false, video: { facingMode: { ideal: state.facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+      { audio: false, video: { facingMode: state.facingMode } },
+      { audio: false, video: true },
+    ];
+
+    let stream = null;
+    let lastErr = null;
+    for (const constraints of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+        // If user explicitly denied permission, don't retry further
+        if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
+          throw err;
+        }
+      }
+    }
+    if (!stream) throw lastErr || new Error("Could not acquire a camera stream.");
+
+    state.stream = stream;
+    els.camera.srcObject = stream;
+    els.camera.setAttribute("playsinline", "true");
+    els.camera.muted = true;
+
+    // Wait for metadata with a safety timeout so it never hangs
     await new Promise((resolve) => {
-      if (els.camera.readyState >= 2 && els.camera.videoWidth) return resolve();
-      els.camera.onloadedmetadata = () => resolve();
+      if (els.camera.readyState >= 1 && els.camera.videoWidth > 0) return resolve();
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        els.camera.removeEventListener("loadedmetadata", done);
+        els.camera.removeEventListener("canplay", done);
+        resolve();
+      };
+      els.camera.addEventListener("loadedmetadata", done, { once: true });
+      els.camera.addEventListener("canplay", done, { once: true });
+      setTimeout(done, 3000);
     });
-    await els.camera.play();
+
+    try {
+      await els.camera.play();
+    } catch (_) {
+      // Some mobile WebViews autoplay muted streams even if play() rejects
+    }
   }
 
   function stopStream() {
@@ -867,6 +955,23 @@
     }
     els.camera.srcObject = null;
   }
+
+  function formatCameraError(err) {
+    const name = err?.name || "";
+    const msg = err?.message || "";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+      return "Camera permission was denied. Allow camera access in your browser site settings (lock icon in the address bar), or use the native phone camera button below.";
+    }
+    if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+      return "No camera was found on this device. You can still compare photos from your library.";
+    }
+    if (name === "NotReadableError" || name === "TrackStartError") {
+      return "Your camera is currently in use by another app or tab. Close the other camera app and try again.";
+    }
+    return `Could not start live camera (${name || "Error"}${msg ? ": " + msg : ""}). You can still use your phone's native camera app below.`;
+  }
+
+  /* -------------------- Camera Alignment HUD -------------------- */
 
   function drawGhostOverlay() {
     if (!state.beforeCanvas) return;
@@ -891,7 +996,6 @@
       els.ghost.style.mixBlendMode = "screen";
       show(els.ghost, true);
     } else {
-      // ghost translucent
       els.ghost.style.opacity = String(Math.min(0.85, state.overlayOpacity * 0.78));
       els.ghost.style.mixBlendMode = "normal";
       show(els.ghost, true);
@@ -928,7 +1032,6 @@
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle rule-of-thirds + corner brackets
     const padX = w * 0.08;
     const padY = h * 0.14;
     const fw = w - padX * 2;
@@ -936,18 +1039,14 @@
     const a = state.lastAlignment;
     const aligned = Boolean(a && a.score >= 70 && a.inliers >= 8);
 
-    // Corner viewfinder brackets
     const bracketLen = Math.min(w, h) * 0.055;
     ctx.strokeStyle = aligned ? "rgba(74, 222, 128, 0.95)" : "rgba(255, 255, 255, 0.65)";
     ctx.lineWidth = (aligned ? 4 : 2.5) * dpr;
     ctx.lineCap = "round";
-    const corners = [
-      [padX, padY, 1, 1],
-      [w - padX, padY, -1, 1],
-      [padX, h - padY, 1, -1],
-      [w - padX, h - padY, -1, -1],
-    ];
-    for (const [cx, cy, sx, sy] of corners) {
+    for (const [cx, cy, sx, sy] of [
+      [padX, padY, 1, 1], [w - padX, padY, -1, 1],
+      [padX, h - padY, 1, -1], [w - padX, h - padY, -1, -1],
+    ]) {
       ctx.beginPath();
       ctx.moveTo(cx + sx * bracketLen, cy);
       ctx.lineTo(cx, cy);
@@ -956,7 +1055,6 @@
     }
 
     if (state.phase === "camera-after") {
-      // Draw live warped target quad when homography has a match
       if (a && a.quad && a.inliers >= 8) {
         ctx.save();
         ctx.strokeStyle = aligned ? "rgba(74, 222, 128, 0.9)" : "rgba(251, 191, 36, 0.8)";
@@ -974,34 +1072,20 @@
         ctx.restore();
       }
 
-      // Draw 60fps IMU pitch/roll reticle in the center if we have orientation data
       if (state.beforeOrientation && state.liveOrientation) {
         const dBeta = state.liveOrientation.beta - state.beforeOrientation.beta;
         const dGamma = state.liveOrientation.gamma - state.beforeOrientation.gamma;
         const imuOk = Math.hypot(dBeta, dGamma) < 4.5;
-        const cx = w / 2;
-        const cy = h / 2;
-        const r = 24 * dpr;
-        const maxOffset = 68 * dpr;
+        const cx = w / 2, cy = h / 2, r = 24 * dpr, maxOffset = 68 * dpr;
         const ox = Math.max(-maxOffset, Math.min(maxOffset, dGamma * 2.6 * dpr));
         const oy = Math.max(-maxOffset, Math.min(maxOffset, dBeta * 2.6 * dpr));
 
-        // Target center ring
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.strokeStyle = imuOk ? "rgba(74, 222, 128, 0.9)" : "rgba(255, 255, 255, 0.45)";
         ctx.lineWidth = 2 * dpr;
         ctx.stroke();
 
-        // Crosshair ticks
-        ctx.beginPath();
-        ctx.moveTo(cx - r - 8 * dpr, cy);
-        ctx.lineTo(cx - r + 4 * dpr, cy);
-        ctx.moveTo(cx + r - 4 * dpr, cy);
-        ctx.lineTo(cx + r + 8 * dpr, cy);
-        ctx.stroke();
-
-        // Live tilt dot
         ctx.beginPath();
         ctx.arc(cx + ox, cy + oy, 7 * dpr, 0, Math.PI * 2);
         ctx.fillStyle = imuOk ? "#4ade80" : "#fbbf24";
@@ -1025,9 +1109,7 @@
   }
 
   function alignmentInstruction(a) {
-    if (!a || a.inliers < 8) {
-      return ["Match the cyan outlines", "Point at the same walls, doors, or furniture."];
-    }
+    if (!a || a.inliers < 8) return ["Match the cyan outlines", "Point at fixed walls, doors, or furniture."];
     const moves = [];
     if (a.dx > 0.045) moves.push("Move left");
     else if (a.dx < -0.045) moves.push("Move right");
@@ -1037,14 +1119,9 @@
     else if (a.scale > 1.11) moves.push("Step closer");
     if (Math.abs(a.angle) > 5) moves.push(a.angle > 0 ? "Rotate left" : "Rotate right");
     if (a.perspective > 0.2) moves.push("Level tilt");
-
-    if (!moves.length && a.score >= 70) {
-      return ["Good lock — hold steady!", `${a.inliers} landmarks matched`];
-    }
-    if (!moves.length) {
-      return ["Almost there — fine tune edges", `${a.inliers} landmarks matched`];
-    }
-    return [moves.slice(0, 2).join(" · "), `${a.inliers} landmarks matched`];
+    if (!moves.length && a.score >= 70) return ["Good lock — hold steady!", `${a.inliers} landmarks`];
+    if (!moves.length) return ["Almost there — fine tune edges", `${a.inliers} landmarks`];
+    return [moves.slice(0, 2).join(" · "), `${a.inliers} landmarks`];
   }
 
   function updateAlignmentUi(a) {
@@ -1116,98 +1193,335 @@
     setShutterProgress(0);
   }
 
-  /* -------------------- Screen Transitions -------------------- */
+  /* -------------------- Screen Management -------------------- */
 
   function setScreen(phase) {
     state.phase = phase;
-    stopCleaningTimer();
     stopAutoBlink();
-
     const isCamera = phase === "camera-before" || phase === "camera-after";
     show(els.topbar, !isCamera);
-    show(els.intro, phase === "intro");
-    show(els.cleaningSection, phase === "cleaning");
+    show(els.dashboardSection, phase === "dashboard");
     show(els.cameraSection, isCamera);
     show(els.result, phase === "result");
     show(els.errorCard, phase === "error");
-    show(els.newRoomTop, phase === "result" || phase === "cleaning");
+    show(els.backToDashboardTop, phase === "result");
+    if (phase === "dashboard") renderDashboard();
   }
 
-  async function enterCameraBefore() {
-    enableOrientationSensor();
+  /* -------------------- Multi-Room Dashboard Rendering -------------------- */
+
+  function renderDashboard() {
+    try {
+      const todayStr = new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+      els.todayDateLabel.textContent = `Today · ${todayStr}`;
+    } catch (_) { /* ignore */ }
+
+    const total = state.rooms.length;
+    const cleaningCount = state.rooms.filter((r) => r.status !== "done").length;
+    const doneCount = state.rooms.filter((r) => r.status === "done").length;
+
+    els.statTotal.textContent = String(total);
+    els.statCleaning.textContent = String(cleaningCount);
+    els.statDone.textContent = String(doneCount);
+    show(els.heroStats, total > 0);
+    show(els.emptyGuide, total === 0);
+    show(els.roomsPanel, total > 0);
+    show(els.clearDoneBtn, doneCount > 0);
+
+    els.startCameraLabel.textContent = total > 0 ? "Survey new room" : "Start camera";
+    if (total === 0) {
+      els.dashboardTitle.textContent = "Survey & compare rooms";
+      els.dashboardSummary.textContent = "Snap before photos of as many areas as you want, assign them, then align & fade the results.";
+    } else if (cleaningCount > 0) {
+      els.dashboardTitle.textContent = `${cleaningCount} ${cleaningCount === 1 ? "room" : "rooms"} in progress`;
+      els.dashboardSummary.textContent = "Tap any room to line up its After photo, or survey another area.";
+    } else {
+      els.dashboardTitle.textContent = `All ${doneCount} ${doneCount === 1 ? "room" : "rooms"} compared`;
+      els.dashboardSummary.textContent = "Tap any room below to inspect the layered Fade comparison and scores.";
+    }
+
+    document.querySelectorAll(".filter-tab").forEach((btn) => {
+      const active = btn.dataset.filter === state.filter;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+
+    const filtered = state.rooms.filter((r) => {
+      if (state.filter === "cleaning") return r.status !== "done";
+      if (state.filter === "done") return r.status === "done";
+      return true;
+    });
+
+    els.roomGroups.replaceChildren();
+    if (filtered.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "panel-tip";
+      empty.textContent = state.filter === "cleaning"
+        ? "No rooms currently in progress."
+        : "No completed comparisons yet.";
+      els.roomGroups.appendChild(empty);
+      return;
+    }
+
+    const todayRooms = filtered.filter((r) => isToday(r.createdAt));
+    const earlierRooms = filtered.filter((r) => !isToday(r.createdAt));
+
+    if (todayRooms.length > 0) {
+      els.roomGroups.appendChild(buildRoomGroup("Today", todayRooms));
+    }
+    if (earlierRooms.length > 0) {
+      els.roomGroups.appendChild(buildRoomGroup("Earlier", earlierRooms));
+    }
+  }
+
+  function buildRoomGroup(heading, rooms) {
+    const section = document.createElement("div");
+    section.className = "group-section";
+    const h = document.createElement("p");
+    h.className = "group-heading";
+    h.textContent = `${heading} (${rooms.length})`;
+    section.appendChild(h);
+
+    const grid = document.createElement("div");
+    grid.className = "room-grid";
+    for (const room of rooms) {
+      grid.appendChild(buildRoomCard(room));
+    }
+    section.appendChild(grid);
+    return section;
+  }
+
+  function buildRoomCard(room) {
+    const isDone = room.status === "done";
+    const card = document.createElement("article");
+    card.className = `room-card ${isDone ? "is-done" : "is-cleaning"}`;
+
+    // Thumbnail
+    const thumb = document.createElement("div");
+    thumb.className = "room-thumb";
+    if (isDone && room.afterDataUrl) {
+      const split = document.createElement("div");
+      split.className = "room-thumb-split";
+      const imgB = document.createElement("img");
+      imgB.src = room.beforeDataUrl;
+      imgB.alt = `${room.name} before`;
+      const imgA = document.createElement("img");
+      imgA.src = room.alignedDataUrl || room.afterDataUrl;
+      imgA.alt = `${room.name} after`;
+      const div = document.createElement("div");
+      div.className = "room-thumb-divider";
+      split.append(imgB, imgA, div);
+      thumb.appendChild(split);
+    } else {
+      const img = document.createElement("img");
+      img.src = room.beforeDataUrl;
+      img.alt = `${room.name} before`;
+      thumb.appendChild(img);
+    }
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `thumb-status ${isDone ? "done" : "cleaning"}`;
+    statusBadge.textContent = isDone ? "Done" : `Cleaning · ${formatElapsed(room.createdAt)}`;
+    thumb.appendChild(statusBadge);
+
+    // Body
+    const body = document.createElement("div");
+    body.className = "room-body";
+
+    const topRow = document.createElement("div");
+    topRow.className = "room-top-row";
+
+    const titleBlock = document.createElement("div");
+    titleBlock.className = "room-title-block";
+
+    const nameRow = document.createElement("div");
+    nameRow.className = "room-name-row";
+    const nameEl = document.createElement("span");
+    nameEl.className = "room-name";
+    nameEl.textContent = room.name || "Untitled Area";
+    nameRow.appendChild(nameEl);
+
+    if (room.assignee) {
+      const person = document.createElement("span");
+      person.className = "person-pill";
+      person.textContent = room.assignee;
+      nameRow.appendChild(person);
+    }
+    titleBlock.appendChild(nameRow);
+
+    const meta = document.createElement("div");
+    meta.className = "room-meta";
+    meta.textContent = isDone
+      ? `Started ${formatTime(room.createdAt)} · Finished ${formatTime(room.completedAt || room.createdAt)}`
+      : `Before snapped at ${formatTime(room.createdAt)}`;
+    titleBlock.appendChild(meta);
+    topRow.appendChild(titleBlock);
+    body.appendChild(topRow);
+
+    // Score chips for completed rooms
+    if (isDone) {
+      const strip = document.createElement("div");
+      strip.className = "room-score-strip";
+      if (room.aiResult && room.aiResult.comparable) {
+        const d = Number(room.aiResult.improvement || 0);
+        const chip = document.createElement("span");
+        chip.className = `score-chip ${d > 3 ? "pos" : d < -3 ? "neg" : "neutral"}`;
+        chip.textContent = `AI ${d > 0 ? "+" : ""}${d} (${room.aiResult.before_score}→${room.aiResult.after_score})`;
+        strip.appendChild(chip);
+      }
+      if (room.cvMetrics) {
+        const e = room.cvMetrics.edgeReductionPct;
+        const chip = document.createElement("span");
+        chip.className = `score-chip ${e > 3 ? "pos" : e < -3 ? "neg" : "neutral"}`;
+        chip.textContent = `Edges ${e > 0 ? "+" : ""}${e}%`;
+        strip.appendChild(chip);
+      }
+      if (strip.children.length > 0) body.appendChild(strip);
+    }
+
+    // Action buttons
+    const actions = document.createElement("div");
+    actions.className = "room-actions";
+
+    if (isDone) {
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "primary";
+      openBtn.textContent = "Open Fade Studio";
+      openBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openCompletedRoom(room.id);
+      });
+      actions.appendChild(openBtn);
+
+      const retakeBtn = document.createElement("button");
+      retakeBtn.type = "button";
+      retakeBtn.className = "room-icon-btn";
+      retakeBtn.textContent = "Retake After";
+      retakeBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        enterCameraAfterForRoom(room.id);
+      });
+      actions.appendChild(retakeBtn);
+    } else {
+      const afterBtn = document.createElement("button");
+      afterBtn.type = "button";
+      afterBtn.className = "primary";
+      afterBtn.textContent = "Line up After";
+      afterBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        enterCameraAfterForRoom(room.id);
+      });
+      actions.appendChild(afterBtn);
+
+      const fileAfterBtn = document.createElement("button");
+      fileAfterBtn.type = "button";
+      fileAfterBtn.className = "room-icon-btn";
+      fileAfterBtn.textContent = "Pick file";
+      fileAfterBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.singleFileTarget = { mode: "after", roomId: room.id };
+        els.singleFileInput.value = "";
+        els.singleFileInput.click();
+      });
+      actions.appendChild(fileAfterBtn);
+    }
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "room-icon-btn";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openTagModalForEdit(room.id);
+    });
+    actions.appendChild(editBtn);
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "room-icon-btn danger";
+    delBtn.textContent = "✕";
+    delBtn.title = "Delete room";
+    delBtn.setAttribute("aria-label", `Delete ${room.name}`);
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      removeRoom(room.id);
+    });
+    actions.appendChild(delBtn);
+
+    body.appendChild(actions);
+    card.append(thumb, body);
+
+    if (isDone) {
+      card.addEventListener("click", () => openCompletedRoom(room.id));
+    }
+    return card;
+  }
+
+  /* -------------------- Camera Entry Flows -------------------- */
+
+  async function enterCameraBefore(retakeRoomId = null) {
+    state.cameraTargetMode = retakeRoomId ? "retake-before" : "new-before";
+    state.cameraTargetRoomId = retakeRoomId;
+
+    // 1. Unhide camera HUD FIRST so <video> is rendered in the DOM before play()!
+    setScreen("camera-before");
+    show(els.ghost, false);
+    show(els.afterControls, false);
+    show(els.autoSnapToggle, false);
+    show(els.beforeThumbBtn, false);
+    show(els.thumbSpacer, true);
+    els.alignmentBadge.classList.remove("locked", "close");
+    els.alignmentBadge.textContent = retakeRoomId ? "Retake Before" : "New Room · Before";
+    els.shutterBtn.classList.remove("aligned");
+    els.cameraHint.textContent = "Include fixed walls, doors, or furniture so After locks on cleanly.";
+
+    // 2. Request orientation & camera directly inside user gesture
+    enableOrientationSensorNonBlocking();
     try {
       await openCameraStream();
-      setScreen("camera-before");
-      show(els.ghost, false);
-      show(els.afterControls, false);
-      show(els.autoSnapToggle, false);
-      show(els.beforeThumbBtn, false);
-      show(els.thumbSpacer, true);
-      els.alignmentBadge.classList.remove("locked", "close");
-      els.alignmentBadge.textContent = "Before photo";
-      els.shutterBtn.classList.remove("aligned");
-      els.cameraHint.textContent = "Include fixed walls, doors, or furniture so After locks on cleanly.";
       startHudRenderLoop();
       waitForOpenCv();
     } catch (err) {
-      showError("Camera access failed. Allow camera permission and open over HTTPS (or pick photos from your library).");
+      showError(formatCameraError(err));
     }
   }
 
-  async function handleBeforeCaptured(canvas) {
-    state.beforeCanvas = canvas;
-    state.beforeEdgeCanvas = buildEdgeOutlineCanvas(canvas);
-    state.beforeCreatedAt = Date.now();
-    state.beforeOrientation = state.liveOrientation ? { ...state.liveOrientation } : null;
-    deleteFeatures(state.beforeFeatures);
-    state.beforeFeatures = null;
+  async function enterCameraAfterForRoom(roomId) {
+    const room = getRoom(roomId);
+    if (!room || !room.beforeDataUrl) return;
+    state.activeRoomId = roomId;
+    state.cameraTargetMode = "after";
+    state.cameraTargetRoomId = roomId;
 
-    await saveActiveSession();
-    stopStream();
-    enterCleaningScreen();
-  }
+    // Unhide HUD FIRST so <video> is visible before getUserMedia + play()!
+    setScreen("camera-after");
+    show(els.afterControls, true);
+    show(els.autoSnapToggle, true);
+    show(els.beforeThumbBtn, true);
+    show(els.thumbSpacer, false);
+    els.alignmentBadge.classList.remove("locked", "close");
+    els.alignmentBadge.textContent = `${room.name} · Line up`;
+    els.cameraHint.textContent = "Line up the cyan outlines until the ring turns green — or tap shutter anytime.";
 
-  function enterCleaningScreen() {
-    setScreen("cleaning");
-    els.cleaningBeforeImg.src = canvasDataUrl(state.beforeCanvas, 0.85);
-    updateCleaningTimer();
-    state.cleaningTimerId = window.setInterval(updateCleaningTimer, 1000);
-  }
+    enableOrientationSensorNonBlocking();
 
-  function updateCleaningTimer() {
-    const elapsedSec = Math.max(0, Math.floor((Date.now() - (state.beforeCreatedAt || Date.now())) / 1000));
-    const mins = Math.floor(elapsedSec / 60);
-    const secs = elapsedSec % 60;
-    els.cleaningTimer.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-  }
-
-  function stopCleaningTimer() {
-    if (state.cleaningTimerId) clearInterval(state.cleaningTimerId);
-    state.cleaningTimerId = null;
-  }
-
-  async function enterCameraAfter() {
-    if (!state.beforeCanvas) {
-      return enterCameraBefore();
-    }
-    enableOrientationSensor();
     try {
-      await openCameraStream();
-      setScreen("camera-after");
-      show(els.afterControls, true);
-      show(els.autoSnapToggle, true);
-      show(els.beforeThumbBtn, true);
-      show(els.thumbSpacer, false);
-      els.beforeThumbImg.src = canvasDataUrl(scaledCanvas(state.beforeCanvas, 160), 0.7);
-      els.cameraHint.textContent = "Line up the outlines until the ring turns green — or tap shutter anytime.";
+      // Kick off camera stream immediately (preserving user gesture) while decoding before image in parallel
+      const streamPromise = openCameraStream();
+      const img = await loadImageFromUrl(room.beforeDataUrl);
+      state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
+      state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
+      state.beforeOrientation = room.orientation || null;
+      deleteFeatures(state.beforeFeatures);
+      state.beforeFeatures = null;
 
-      if (!state.beforeEdgeCanvas) {
-        state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
-      }
+      els.beforeThumbImg.src = canvasDataUrl(scaledCanvas(state.beforeCanvas, 160), 0.7);
       setOverlayMode(state.overlayMode);
+
+      await streamPromise;
       startHudRenderLoop();
 
-      // Prepare OpenCV features asynchronously without blocking the HUD
       waitForOpenCv().then((cv) => {
         if (!cv || state.phase !== "camera-after") return;
         if (!state.beforeFeatures && state.beforeCanvas) {
@@ -1220,7 +1534,7 @@
         startAlignmentLoop();
       });
     } catch (err) {
-      showError("Camera access failed. Allow camera permission or pick an After photo from your library.");
+      showError(formatCameraError(err));
     }
   }
 
@@ -1228,7 +1542,33 @@
     flash();
     haptic(25);
     const canvas = canvasFromVideo(CAPTURE_MAX);
-    await handleBeforeCaptured(canvas);
+    const orientation = state.liveOrientation ? { ...state.liveOrientation } : null;
+    stopStream();
+    await handleBeforeCaptured(canvas, orientation);
+  }
+
+  async function handleBeforeCaptured(canvas, orientation = null) {
+    const dataUrl = canvasDataUrl(canvas, 0.86);
+    if (state.cameraTargetMode === "retake-before" && state.cameraTargetRoomId) {
+      const existing = getRoom(state.cameraTargetRoomId);
+      if (existing) {
+        existing.beforeDataUrl = dataUrl;
+        existing.orientation = orientation;
+        existing.createdAt = Date.now();
+        existing.status = "cleaning";
+        existing.afterDataUrl = null;
+        existing.alignedDataUrl = null;
+        existing.aiResult = null;
+        existing.cvMetrics = null;
+        await upsertRoom(existing);
+        setScreen("dashboard");
+        return;
+      }
+    }
+
+    // Open Quick-Tag modal so user can name the room & assign a kid, or hit Save & Survey Another!
+    setScreen("dashboard");
+    openTagModalForNew(canvas, dataUrl, orientation);
   }
 
   async function captureAfterFromCamera() {
@@ -1237,16 +1577,121 @@
     stopAlignmentLoop();
     const canvas = canvasFromVideo(CAPTURE_MAX);
     stopStream();
-    await finalizeComparison(canvas);
+    await finalizeRoomComparison(state.activeRoomId, canvas);
+  }
+
+  /* -------------------- Quick-Tag Room Modal -------------------- */
+
+  function renderRecentPeopleChips() {
+    const names = Array.from(new Set(
+      state.rooms.map((r) => (r.assignee || "").trim()).filter(Boolean)
+    )).slice(0, 8);
+    els.peoplePresets.replaceChildren();
+    names.forEach((name) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-chip";
+      btn.textContent = name;
+      btn.addEventListener("click", () => { els.assigneeInput.value = name; });
+      els.peoplePresets.appendChild(btn);
+    });
+    show(els.peoplePresetWrap, names.length > 0);
+  }
+
+  function openTagModalForNew(canvas, dataUrl, orientation) {
+    state.pendingTagDraft = {
+      beforeCanvas: canvas,
+      beforeDataUrl: dataUrl,
+      orientation,
+      isEdit: false,
+    };
+    els.tagModalTitle.textContent = "Name this area";
+    els.tagPreviewImg.src = dataUrl;
+    els.roomNameInput.value = "";
+    els.assigneeInput.value = "";
+    show(els.saveAndAnotherBtn, true);
+    els.saveRoomBtn.textContent = "Save Room";
+    renderRecentPeopleChips();
+    show(els.tagModal, true);
+    setTimeout(() => els.roomNameInput.focus(), 60);
+  }
+
+  function openTagModalForEdit(roomId) {
+    const room = getRoom(roomId);
+    if (!room) return;
+    state.pendingTagDraft = { id: room.id, isEdit: true };
+    els.tagModalTitle.textContent = "Edit room details";
+    els.tagPreviewImg.src = room.beforeDataUrl;
+    els.roomNameInput.value = room.name || "";
+    els.assigneeInput.value = room.assignee || "";
+    show(els.saveAndAnotherBtn, false);
+    els.saveRoomBtn.textContent = "Save changes";
+    renderRecentPeopleChips();
+    show(els.tagModal, true);
+  }
+
+  async function commitTagModal(surveyAnother = false) {
+    const draft = state.pendingTagDraft;
+    if (!draft) return;
+    const rawName = els.roomNameInput.value.trim();
+    const assignee = els.assigneeInput.value.trim();
+
+    if (draft.isEdit) {
+      const room = getRoom(draft.id);
+      if (room) {
+        room.name = rawName || room.name;
+        room.assignee = assignee;
+        await upsertRoom(room);
+      }
+      state.pendingTagDraft = null;
+      show(els.tagModal, false);
+      renderDashboard();
+      return;
+    }
+
+    const defaultNum = state.rooms.length + 1;
+    const room = {
+      id: uid(),
+      name: rawName || `Area ${defaultNum}`,
+      assignee,
+      status: "cleaning",
+      createdAt: Date.now(),
+      completedAt: null,
+      beforeDataUrl: draft.beforeDataUrl,
+      afterDataUrl: null,
+      alignedDataUrl: null,
+      warpValid: false,
+      orientation: draft.orientation,
+      cvMetrics: null,
+      aiResult: null,
+    };
+    await upsertRoom(room);
+    state.pendingTagDraft = null;
+    show(els.tagModal, false);
+    renderDashboard();
+
+    if (surveyAnother) {
+      enterCameraBefore(null);
+    }
   }
 
   /* -------------------- Instant Comparison Studio & Async AI -------------------- */
 
-  async function finalizeComparison(afterCanvas) {
-    state.afterCanvas = afterCanvas;
-    setScreen("result");
+  async function finalizeRoomComparison(roomId, afterCanvas) {
+    const room = getRoom(roomId);
+    if (!room) return;
 
-    // 1. Auto-align (homography warp) if OpenCV is available & produces a sane transform
+    state.activeRoomId = room.id;
+    if (!state.beforeCanvas && room.beforeDataUrl) {
+      const img = await loadImageFromUrl(room.beforeDataUrl);
+      state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
+    }
+    state.afterCanvas = afterCanvas;
+
+    setScreen("result");
+    populateStudioHeader(room);
+
+    // 1. Homography warp if OpenCV is ready
     let alignment = null;
     if (state.cv) {
       try {
@@ -1276,34 +1721,118 @@
     const activeAfter = state.useWarp ? state.alignedCanvas : state.afterCanvas;
     const local = computeLocalMetricsAndHeatmap(state.beforeCanvas, activeAfter);
     state.heatmapCanvas = local.heatmapCanvas;
-    state.cvMetrics = local;
+    const metricsSummary = {
+      changedPercent: local.changedPercent,
+      edgeReductionPct: local.edgeReductionPct,
+      beforeEdgePct: local.beforeEdgePct,
+      afterEdgePct: local.afterEdgePct,
+      hfReductionPct: local.hfReductionPct,
+      openSurfaceGainPts: local.openSurfaceGainPts,
+      beforeOpenPct: local.beforeOpenPct,
+      afterOpenPct: local.afterOpenPct,
+    };
+    state.cvMetrics = metricsSummary;
 
-    // 3. Populate Comparison Studio immediately
-    els.beforeImage.src = canvasDataUrl(state.beforeCanvas, 0.9);
-    els.afterImage.src = canvasDataUrl(activeAfter, 0.9);
+    // 3. Persist completed room immediately
+    room.status = "done";
+    room.completedAt = Date.now();
+    room.afterDataUrl = canvasDataUrl(state.afterCanvas, 0.85);
+    room.alignedDataUrl = state.warpValid ? canvasDataUrl(state.alignedCanvas, 0.85) : null;
+    room.warpValid = state.warpValid;
+    room.cvMetrics = metricsSummary;
+    room.aiResult = null;
+    await upsertRoom(room);
+
+    // 4. Populate studio immediately
+    els.beforeImage.src = room.beforeDataUrl;
+    els.afterImage.src = room.alignedDataUrl || room.afterDataUrl;
     els.heatmapOverlay.src = state.heatmapCanvas.toDataURL("image/png");
-    els.changedPercent.textContent = `About ${local.changedPercent}% of the aligned view changed (exposure-normalized).`;
+    els.changedPercent.textContent = `About ${metricsSummary.changedPercent}% of the aligned view changed (exposure-normalized).`;
 
-    renderCvMetrics(local);
+    renderCvMetrics(metricsSummary);
     setStudioMode("fade");
     setFadeValue(100);
     window.scrollTo({ top: 0, behavior: "smooth" });
 
-    // 4. Kick off non-blocking Blind A/B Vision AI scoring in the background
-    requestAiScore();
+    // 5. Async Blind A/B AI check
+    requestAiScore(room.id);
+  }
+
+  async function openCompletedRoom(roomId) {
+    const room = getRoom(roomId);
+    if (!room || !room.beforeDataUrl || !room.afterDataUrl) return;
+    state.activeRoomId = room.id;
+
+    const [bImg, aImg] = await Promise.all([
+      loadImageFromUrl(room.beforeDataUrl),
+      loadImageFromUrl(room.afterDataUrl),
+    ]);
+    state.beforeCanvas = canvasFromImage(bImg, CAPTURE_MAX);
+    state.afterCanvas = canvasFromImage(aImg, CAPTURE_MAX);
+
+    if (room.alignedDataUrl) {
+      const alImg = await loadImageFromUrl(room.alignedDataUrl);
+      state.alignedCanvas = canvasFromImage(alImg, CAPTURE_MAX);
+      state.warpValid = true;
+      state.useWarp = true;
+      els.warpToggleBtn.textContent = "Aligned ✓";
+      els.warpToggleBtn.classList.add("active");
+      els.warpToggleBtn.disabled = false;
+    } else {
+      state.alignedCanvas = cloneCanvas(state.afterCanvas);
+      state.warpValid = false;
+      state.useWarp = false;
+      els.warpToggleBtn.textContent = "Raw";
+      els.warpToggleBtn.classList.remove("active");
+      els.warpToggleBtn.disabled = true;
+    }
+
+    const activeAfter = state.useWarp ? state.alignedCanvas : state.afterCanvas;
+    const local = computeLocalMetricsAndHeatmap(state.beforeCanvas, activeAfter);
+    state.heatmapCanvas = local.heatmapCanvas;
+    state.cvMetrics = room.cvMetrics || local;
+
+    setScreen("result");
+    populateStudioHeader(room);
+
+    els.beforeImage.src = room.beforeDataUrl;
+    els.afterImage.src = room.alignedDataUrl || room.afterDataUrl;
+    els.heatmapOverlay.src = state.heatmapCanvas.toDataURL("image/png");
+    els.changedPercent.textContent = `About ${state.cvMetrics.changedPercent}% of the aligned view changed (exposure-normalized).`;
+
+    renderCvMetrics(state.cvMetrics);
+    setStudioMode("fade");
+    setFadeValue(100);
+
+    if (room.aiResult) {
+      renderAiResult(room.aiResult);
+    } else {
+      requestAiScore(room.id);
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function populateStudioHeader(room) {
+    els.studioRoomName.textContent = room.name || "Room Comparison";
+    if (room.assignee) {
+      els.studioAssigneeBadge.textContent = room.assignee;
+      show(els.studioAssigneeBadge, true);
+    } else {
+      show(els.studioAssigneeBadge, false);
+    }
+    els.studioTimestamp.textContent = `Started ${formatTime(room.createdAt)}` +
+      (room.completedAt ? ` · Finished ${formatTime(room.completedAt)}` : "");
   }
 
   function renderCvMetrics(m) {
     const fmtSigned = (v, suffix = "%") => `${v > 0 ? "+" : ""}${v}${suffix}`;
 
-    // Edge reduction: positive means fewer edges (cleaner!)
     els.cvEdgeDelta.textContent = fmtSigned(m.edgeReductionPct, "%");
     els.cvEdgeDelta.className = `metric-val ${m.edgeReductionPct > 3 ? "pos" : m.edgeReductionPct < -3 ? "neg" : ""}`;
     els.cvEdgeBar.style.width = `${Math.min(100, Math.abs(m.edgeReductionPct) * 1.4)}%`;
     els.cvEdgeBar.className = `metric-bar-fill ${m.edgeReductionPct < -3 ? "neg" : ""}`;
     els.cvEdgeDetail.textContent = `Edge density ${m.beforeEdgePct}% → ${m.afterEdgePct}%`;
 
-    // High-freq noise reduction: positive means less visual chaos
     els.cvHfDelta.textContent = fmtSigned(m.hfReductionPct, "%");
     els.cvHfDelta.className = `metric-val ${m.hfReductionPct > 3 ? "pos" : m.hfReductionPct < -3 ? "neg" : ""}`;
     els.cvHfBar.style.width = `${Math.min(100, Math.abs(m.hfReductionPct) * 1.4)}%`;
@@ -1312,14 +1841,12 @@
       ? "Less high-frequency clutter/noise"
       : "More high-frequency detail (clutter or sharper focus)";
 
-    // Open surface gain
     els.cvOpenDelta.textContent = fmtSigned(m.openSurfaceGainPts, " pts");
     els.cvOpenDelta.className = `metric-val ${m.openSurfaceGainPts > 1 ? "pos" : m.openSurfaceGainPts < -1 ? "neg" : ""}`;
     els.cvOpenBar.style.width = `${Math.min(100, Math.abs(m.openSurfaceGainPts) * 2.5)}%`;
     els.cvOpenBar.className = `metric-bar-fill ${m.openSurfaceGainPts < -1 ? "neg" : ""}`;
     els.cvOpenDetail.textContent = `Smooth open area ${m.beforeOpenPct}% → ${m.afterOpenPct}%`;
 
-    // Visual change
     els.cvChangeVal.textContent = `${m.changedPercent}%`;
     els.cvChangeBar.style.width = `${m.changedPercent}%`;
     els.cvChangeDetail.textContent = m.changedPercent < 4
@@ -1327,10 +1854,8 @@
       : "Exposure-normalized changed pixels";
   }
 
-  async function requestAiScore() {
-    if (state.aiAbortController) {
-      state.aiAbortController.abort();
-    }
+  async function requestAiScore(roomId) {
+    if (state.aiAbortController) state.aiAbortController.abort();
     const controller = new AbortController();
     state.aiAbortController = controller;
 
@@ -1357,13 +1882,21 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Scoring failed (${res.status})`);
       if (controller.signal.aborted) return;
-      renderAiResult(data);
+
+      const room = getRoom(roomId);
+      if (room) {
+        room.aiResult = data;
+        await upsertRoom(room);
+      }
+      if (state.activeRoomId === roomId && state.phase === "result") {
+        renderAiResult(data);
+      }
     } catch (err) {
       if (err.name === "AbortError") return;
       show(els.aiLoading, false);
       show(els.aiError, true);
       els.roomType.textContent = "CV Only";
-      els.aiErrorText.textContent = err.message || "AI scorer is unavailable. Local CV metrics are ready below.";
+      els.aiErrorText.textContent = err.message || "AI scorer unavailable. Local CV metrics are ready below.";
     }
   }
 
@@ -1398,7 +1931,6 @@
     const conf = Math.round(Number(data.confidence || 0) * 100);
     els.confidence.textContent = `${conf}% confidence` + (data.blind_ab ? " · Blind A/B order" : "");
 
-    // Rubric breakdown
     const rubric = data.rubric || {};
     const rubricLabels = {
       floors: "Floors",
@@ -1427,7 +1959,6 @@
     }
     show(els.rubricSection, keys.length > 0);
 
-    // What got cleaner & What's left
     const cleaner = Array.isArray(data.whats_cleaner) ? data.whats_cleaner : (data.evidence || []);
     const left = Array.isArray(data.whats_left) ? data.whats_left : [];
     els.whatsCleaner.replaceChildren();
@@ -1452,7 +1983,6 @@
   function setStudioMode(mode) {
     state.studioMode = mode;
     stopAutoBlink();
-
     document.querySelectorAll(".mode-tab").forEach((btn) => {
       const active = btn.dataset.mode === mode;
       btn.classList.toggle("active", active);
@@ -1570,28 +2100,13 @@
     els.errorText.textContent = message;
   }
 
-  async function resetAll() {
-    if (state.aiAbortController) state.aiAbortController.abort();
-    stopStream();
-    deleteFeatures(state.beforeFeatures);
-    state.beforeFeatures = null;
-    state.beforeCanvas = null;
-    state.beforeEdgeCanvas = null;
-    state.afterCanvas = null;
-    state.alignedCanvas = null;
-    state.heatmapCanvas = null;
-    state.beforeCreatedAt = null;
-    state.beforeOrientation = null;
-    state.lastAlignment = null;
-    await clearActiveSession();
-    setScreen("intro");
-  }
-
   /* -------------------- File Picker Modal -------------------- */
 
   function openFileModal() {
     state.pickerBeforeCanvas = null;
     state.pickerAfterCanvas = null;
+    els.fileRoomName.value = "";
+    els.fileAssignee.value = "";
     els.beforeFileInput.value = "";
     els.afterFileInput.value = "";
     show(els.beforeFilePreview, false);
@@ -1627,7 +2142,7 @@
   /* -------------------- Native Android Bridge -------------------- */
 
   function initNativeBridge() {
-    const webVer = document.body.dataset.appVersion || "2.0.0";
+    const webVer = document.body.dataset.appVersion || "2.1.0";
     if (window.IsItCleanNative) {
       try {
         const nativeVer = window.IsItCleanNative.getVersionName?.() || webVer;
@@ -1642,25 +2157,34 @@
 
   /* -------------------- Event Wiring -------------------- */
 
-  els.startCamera.addEventListener("click", enterCameraBefore);
+  els.startCamera.addEventListener("click", () => enterCameraBefore(null));
   els.openPickerBtn.addEventListener("click", openFileModal);
   els.checkUpdatesBtn.addEventListener("click", () => {
     try { window.IsItCleanNative?.checkForUpdates?.(); } catch (_) { /* ignore */ }
   });
+  els.backToDashboardTop.addEventListener("click", () => setScreen("dashboard"));
+  els.backToDashboardBtn.addEventListener("click", () => setScreen("dashboard"));
 
-  els.readyForAfter.addEventListener("click", enterCameraAfter);
-  els.retakeBefore.addEventListener("click", enterCameraBefore);
-  els.discardSession.addEventListener("click", resetAll);
-  els.pickAfterDirect.addEventListener("click", () => {
-    state.singleFileTarget = "after";
-    els.singleFileInput.value = "";
-    els.singleFileInput.click();
+  document.querySelectorAll(".filter-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.filter = btn.dataset.filter;
+      renderDashboard();
+    });
   });
 
+  els.clearDoneBtn.addEventListener("click", async () => {
+    const doneIds = state.rooms.filter((r) => r.status === "done").map((r) => r.id);
+    for (const id of doneIds) {
+      await dbDeleteRoom(id);
+    }
+    state.rooms = state.rooms.filter((r) => r.status !== "done");
+    renderDashboard();
+  });
+
+  // Camera HUD events
   els.cameraClose.addEventListener("click", () => {
     stopStream();
-    if (state.beforeCanvas) enterCleaningScreen();
-    else setScreen("intro");
+    setScreen("dashboard");
   });
 
   els.autoSnapToggle.addEventListener("click", () => {
@@ -1688,23 +2212,31 @@
   });
 
   els.hudFileBtn.addEventListener("click", () => {
-    state.singleFileTarget = state.phase === "camera-after" ? "after" : "before";
+    state.singleFileTarget = {
+      mode: state.phase === "camera-after" ? "after" : state.cameraTargetMode,
+      roomId: state.cameraTargetRoomId,
+    };
     els.singleFileInput.value = "";
     els.singleFileInput.click();
   });
 
-  els.singleFileInput.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
+  async function handlePickedSinglePhoto(file) {
     if (!file) return;
     const canvas = await loadCanvasFromFile(file, CAPTURE_MAX);
-    if (state.singleFileTarget === "after" && state.beforeCanvas) {
-      stopStream();
+    const target = state.singleFileTarget || { mode: "new-before", roomId: null };
+    stopStream();
+    if (target.mode === "after" && target.roomId) {
       await waitForOpenCv(2500);
-      await finalizeComparison(canvas);
+      await finalizeRoomComparison(target.roomId, canvas);
     } else {
-      await handleBeforeCaptured(canvas);
+      state.cameraTargetMode = target.mode;
+      state.cameraTargetRoomId = target.roomId;
+      await handleBeforeCaptured(canvas, null);
     }
-  });
+  }
+
+  els.singleFileInput.addEventListener("change", (e) => handlePickedSinglePhoto(e.target.files?.[0]));
+  els.nativeCameraInput.addEventListener("change", (e) => handlePickedSinglePhoto(e.target.files?.[0]));
 
   document.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => setOverlayMode(btn.dataset.overlay));
@@ -1734,6 +2266,17 @@
     drawGhostOverlay();
   });
 
+  // Quick-Tag Modal events
+  document.querySelectorAll("#roomPresets .preset-chip").forEach((btn) => {
+    btn.addEventListener("click", () => { els.roomNameInput.value = btn.dataset.room; });
+  });
+  els.closeTagModal.addEventListener("click", () => {
+    state.pendingTagDraft = null;
+    show(els.tagModal, false);
+  });
+  els.saveRoomBtn.addEventListener("click", () => commitTagModal(false));
+  els.saveAndAnotherBtn.addEventListener("click", () => commitTagModal(true));
+
   // Comparison studio controls
   els.warpToggleBtn.addEventListener("click", toggleWarp);
   document.querySelectorAll(".mode-tab").forEach((btn) => {
@@ -1755,7 +2298,6 @@
     els.compareBadge.textContent = `Heatmap ${e.target.value}%`;
   });
 
-  // Direct pointer interaction on the comparison viewport
   els.comparison.addEventListener("pointerdown", (e) => {
     if (state.studioMode === "split") {
       els.comparison.setPointerCapture(e.pointerId);
@@ -1778,16 +2320,24 @@
   els.comparison.addEventListener("pointerup", endComparisonPeek);
   els.comparison.addEventListener("pointercancel", endComparisonPeek);
 
-  els.retryAiBtn.addEventListener("click", requestAiScore);
-  els.retakeAfter.addEventListener("click", enterCameraAfter);
-  els.newRoom.addEventListener("click", resetAll);
-  els.newRoomTop.addEventListener("click", resetAll);
+  els.retryAiBtn.addEventListener("click", () => {
+    if (state.activeRoomId) requestAiScore(state.activeRoomId);
+  });
+  els.retakeAfter.addEventListener("click", () => {
+    if (state.activeRoomId) enterCameraAfterForRoom(state.activeRoomId);
+  });
 
-  els.errorBack.addEventListener("click", () => {
-    if (state.beforeCanvas) enterCleaningScreen();
-    else setScreen("intro");
+  // Error card fallbacks
+  els.errorNativeCam.addEventListener("click", () => {
+    state.singleFileTarget = {
+      mode: state.cameraTargetMode,
+      roomId: state.cameraTargetRoomId,
+    };
+    els.nativeCameraInput.value = "";
+    els.nativeCameraInput.click();
   });
   els.errorPickFiles.addEventListener("click", openFileModal);
+  els.errorBack.addEventListener("click", () => setScreen("dashboard"));
 
   // File modal
   els.closeFileModal.addEventListener("click", closeFileModal);
@@ -1798,13 +2348,30 @@
   els.afterFileInput.addEventListener("change", (e) => onPickerFile("after", e.target.files?.[0]));
   els.compareFilesBtn.addEventListener("click", async () => {
     if (!state.pickerBeforeCanvas || !state.pickerAfterCanvas) return;
+    const roomName = els.fileRoomName.value.trim() || `Area ${state.rooms.length + 1}`;
+    const assignee = els.fileAssignee.value.trim();
     closeFileModal();
+
+    const room = {
+      id: uid(),
+      name: roomName,
+      assignee,
+      status: "cleaning",
+      createdAt: Date.now(),
+      completedAt: null,
+      beforeDataUrl: canvasDataUrl(state.pickerBeforeCanvas, 0.85),
+      afterDataUrl: null,
+      alignedDataUrl: null,
+      warpValid: false,
+      orientation: null,
+      cvMetrics: null,
+      aiResult: null,
+    };
+    await upsertRoom(room);
     state.beforeCanvas = state.pickerBeforeCanvas;
     state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
-    state.beforeCreatedAt = Date.now();
-    await saveActiveSession();
     await waitForOpenCv(2500);
-    await finalizeComparison(state.pickerAfterCanvas);
+    await finalizeRoomComparison(room.id, state.pickerAfterCanvas);
   });
 
   window.addEventListener("resize", () => {
@@ -1819,21 +2386,15 @@
   async function init() {
     initNativeBridge();
     waitForOpenCv(8000);
-    const saved = await loadActiveSession();
-    if (saved && saved.beforeDataUrl) {
-      try {
-        const img = await loadImageFromUrl(saved.beforeDataUrl);
-        state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
-        state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
-        state.beforeCreatedAt = saved.createdAt || Date.now();
-        state.beforeOrientation = saved.orientation || null;
-        enterCleaningScreen();
-        return;
-      } catch (_) {
-        await clearActiveSession();
+    state.rooms = await dbGetAllRooms();
+    setScreen("dashboard");
+
+    // Refresh elapsed timers on cleaning cards every 15s
+    state.dashboardTickerId = window.setInterval(() => {
+      if (state.phase === "dashboard" && state.rooms.some((r) => r.status !== "done")) {
+        renderDashboard();
       }
-    }
-    setScreen("intro");
+    }, 15000);
   }
 
   init();
