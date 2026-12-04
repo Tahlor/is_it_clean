@@ -1,4 +1,4 @@
-"""Vision-LLM cleanliness scoring and response validation."""
+"""Vision-LLM cleanliness scoring (Blind A/B + decomposed rubric) and validation."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import binascii
 import json
 import os
 import re
+import secrets
 from typing import Any
 
 from shared_llm import load_llm_api
@@ -21,12 +22,23 @@ _IMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 
+RUBRIC_KEYS = (
+    "floors",
+    "surfaces",
+    "linens",
+    "trash_dishes",
+    "organization",
+)
+
 SYSTEM_PROMPT = """You are the scoring component for Is It Clean?.
 Judge only what is visibly supported by the supplied room photographs. Return JSON only.
 Do not provide chain-of-thought or hidden reasoning; provide only the requested concise evidence.
+You are shown two photos of the same room labeled IMAGE A and IMAGE B in random order. Do NOT assume either image is the "before" or "after" photo.
 """
 
-USER_PROMPT = """Compare BEFORE and AFTER photographs of the same room and score visible cleanliness/tidiness.
+USER_PROMPT = """Compare IMAGE A and IMAGE B of the same room and score visible cleanliness/tidiness independently for each image.
+
+IMPORTANT: IMAGE A and IMAGE B are presented in randomized order. Do NOT assume IMAGE B is cleaner than IMAGE A.
 
 Use a 0-100 scale consistently:
 - 0: extreme visible disorder / trash / essentially no clear usable surfaces or floor
@@ -35,27 +47,51 @@ Use a 0-100 scale consistently:
 - 75: mostly clean and tidy with limited remaining clutter
 - 100: exceptionally clean, clear, and orderly in what can actually be seen
 
-Judge both the absolute state and the pairwise change. Reward things being put away, clearer floors and horizontal surfaces, orderly bedding/soft surfaces, and removal of visible trash or dishes. Do NOT reward moving a pile from one messy location to another. Do not confuse decor, normal furniture, toys actively in an organized play area, or ordinary room contents with dirt by default.
+Score each applicable rubric category (0-100, or null if that category is not visible in the frame) for both IMAGE A and IMAGE B:
+- floors: clear walkways and floors vs. scattered items/debris
+- surfaces: clear horizontal surfaces (counters, desks, tables, nightstands) vs. clutter/dishes
+- linens: orderly bedding, pillows, blankets, or towels vs. crumpled/piled
+- trash_dishes: absence of visible trash, wrappers, dirty dishes, or spills
+- organization: items put away, drawers/doors closed, orderly grouping vs. strewn or relocated piles
+
+Reward things being put away, clearer floors/surfaces, orderly soft surfaces, and removal of visible trash or dishes. Do NOT reward moving a pile from one messy location to another. Do not confuse decor, normal furniture, or ordinary room contents with dirt by default.
 
 Ignore irrelevant differences such as exposure/lighting, shadows, camera warping, doors or curtains opening/closing, people/pets passing through, or small framing differences. Do not infer invisible sanitation, germs, smell, or areas outside the frame.
 
-Set comparable=false when the two images do not show substantially the same room/view, a large part is blocked, alignment artifacts make comparison unreliable, or image quality is inadequate. When comparable=false, before_score and after_score must be null.
+Set comparable=false when the two images do not show substantially the same room/view, a large part is blocked, alignment artifacts make comparison unreliable, or image quality is inadequate. When comparable=false, scores must be null.
 
-Return exactly one JSON object with this shape:
+Return exactly one JSON object with this exact shape:
 {
   "comparable": true,
   "room_type": "short inferred room type",
-  "before_score": 0,
-  "after_score": 0,
+  "score_a": 0,
+  "score_b": 0,
+  "rubric_a": {
+    "floors": 0,
+    "surfaces": 0,
+    "linens": null,
+    "trash_dishes": 0,
+    "organization": 0
+  },
+  "rubric_b": {
+    "floors": 0,
+    "surfaces": 0,
+    "linens": null,
+    "trash_dishes": 0,
+    "organization": 0
+  },
   "confidence": 0.0,
-  "summary": "one short user-facing sentence",
-  "evidence": ["up to five short visible observations"]
+  "summary": "one short neutral sentence comparing Image A and Image B",
+  "cleaner_in_a": ["up to 4 short observations of things that are cleaner/tidier in IMAGE A than IMAGE B"],
+  "cleaner_in_b": ["up to 4 short observations of things that are cleaner/tidier in IMAGE B than IMAGE A"],
+  "remaining_in_a": ["up to 3 short observations of remaining mess visible in IMAGE A"],
+  "remaining_in_b": ["up to 3 short observations of remaining mess visible in IMAGE B"]
 }
 
 Confidence is 0.0-1.0 and describes confidence that this pair supports the scores.
 """
 
-HEATMAP_NOTE = """A third image follows: CHANGE HEATMAP. It is only an attention aid showing where aligned pixels changed. Heatmap color/intensity does NOT mean cleaner or dirtier. Base the semantic judgment on BEFORE and AFTER."""
+HEATMAP_NOTE = """A third image follows: CHANGE HEATMAP. It is only an attention aid showing where aligned pixels changed. Heatmap color/intensity does NOT mean cleaner or dirtier. Base the semantic judgment on IMAGE A and IMAGE B."""
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -113,6 +149,18 @@ def _clean_text(value: Any, *, max_len: int, fallback: str = "") -> str:
     return " ".join(value.split())[:max_len]
 
 
+def _clean_text_list(value: Any, *, limit: int = 5, max_len: int = 140) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ScoringError("observation list must be a list")
+    return [
+        cleaned
+        for item in value[:limit]
+        if (cleaned := _clean_text(item, max_len=max_len))
+    ]
+
+
 def _confidence(value: Any) -> float:
     if isinstance(value, bool):
         raise ScoringError("confidence must be numeric")
@@ -137,6 +185,12 @@ def _score(value: Any, field: str) -> int:
     return int(round(number))
 
 
+def _optional_score(value: Any, field: str) -> int | None:
+    if value is None:
+        return None
+    return _score(value, field)
+
+
 def _verdict(delta: int) -> str:
     if delta <= -15:
         return "much_dirtier"
@@ -149,69 +203,166 @@ def _verdict(delta: int) -> str:
     return "much_cleaner"
 
 
-def validate_model_result(value: dict[str, Any]) -> dict[str, Any]:
+def _parse_rubric_side(raw: Any, label: str) -> dict[str, int | None]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ScoringError(f"{label} must be an object")
+    out: dict[str, int | None] = {}
+    for key in RUBRIC_KEYS:
+        if key in raw:
+            out[key] = _optional_score(raw.get(key), f"{label}.{key}")
+    return out
+
+
+def _combine_rubrics(
+    before_side: dict[str, int | None],
+    after_side: dict[str, int | None],
+) -> tuple[dict[str, dict[str, int]], int | None, int | None]:
+    rubric: dict[str, dict[str, int]] = {}
+    b_vals: list[int] = []
+    a_vals: list[int] = []
+    for key in RUBRIC_KEYS:
+        b = before_side.get(key)
+        a = after_side.get(key)
+        if b is not None and a is not None:
+            rubric[key] = {"before": b, "after": a, "delta": a - b}
+            b_vals.append(b)
+            a_vals.append(a)
+    if not b_vals:
+        return rubric, None, None
+    return (
+        rubric,
+        int(round(sum(b_vals) / len(b_vals))),
+        int(round(sum(a_vals) / len(a_vals))),
+    )
+
+
+def _rewrite_ab_labels(text: str, *, swapped: bool) -> str:
+    """Replace literal 'Image A' / 'Image B' references with Before / After."""
+    if not text:
+        return text
+    first, second = ("After", "Before") if swapped else ("Before", "After")
+    # Use placeholder tokens so A->B doesn't collide with B->A.
+    out = re.sub(r"\bIMAGE\s+A\b", "__FIRST_IMG__", text, flags=re.IGNORECASE)
+    out = re.sub(r"\bIMAGE\s+B\b", "__SECOND_IMG__", out, flags=re.IGNORECASE)
+    out = out.replace("__FIRST_IMG__", first).replace("__SECOND_IMG__", second)
+    return out
+
+
+def validate_model_result(value: dict[str, Any], *, swapped: bool = False) -> dict[str, Any]:
     comparable = value.get("comparable")
     if not isinstance(comparable, bool):
         raise ScoringError("comparable must be true or false")
 
     room_type = _clean_text(value.get("room_type"), max_len=60, fallback="room") or "room"
     confidence = _confidence(value.get("confidence"))
-    summary = _clean_text(value.get("summary"), max_len=320)
+    raw_summary = _clean_text(value.get("summary"), max_len=320)
 
-    evidence_raw = value.get("evidence", [])
-    if not isinstance(evidence_raw, list):
-        raise ScoringError("evidence must be a list")
-    evidence = [
-        cleaned
-        for item in evidence_raw[:5]
-        if (cleaned := _clean_text(item, max_len=140))
-    ]
+    is_blind_shape = "score_a" in value or "score_b" in value or "rubric_a" in value
+    summary = _rewrite_ab_labels(raw_summary, swapped=swapped) if is_blind_shape else raw_summary
 
     if not comparable:
+        evidence = _clean_text_list(value.get("evidence"), limit=5) if "evidence" in value else []
         return {
             "comparable": False,
             "room_type": room_type,
             "before_score": None,
             "after_score": None,
+            "holistic_before": None,
+            "holistic_after": None,
             "improvement": None,
             "verdict": "needs_retake",
             "confidence": confidence,
             "summary": summary or "These photos are not comparable enough for a fair score.",
             "evidence": evidence,
+            "rubric": {},
+            "whats_cleaner": [],
+            "whats_left": [],
+            "blind_ab": is_blind_shape,
         }
 
-    before = _score(value.get("before_score"), "before_score")
-    after = _score(value.get("after_score"), "after_score")
+    if is_blind_shape:
+        score_a = _score(value.get("score_a"), "score_a")
+        score_b = _score(value.get("score_b"), "score_b")
+        rubric_a = _parse_rubric_side(value.get("rubric_a"), "rubric_a")
+        rubric_b = _parse_rubric_side(value.get("rubric_b"), "rubric_b")
+
+        holistic_before, holistic_after = (score_b, score_a) if swapped else (score_a, score_b)
+        before_rubric_side, after_rubric_side = (rubric_b, rubric_a) if swapped else (rubric_a, rubric_b)
+        rubric, rubric_before, rubric_after = _combine_rubrics(before_rubric_side, after_rubric_side)
+
+        # Blend rubric mean with holistic when rubric is present so scores stay grounded.
+        if rubric_before is not None and rubric_after is not None:
+            before = int(round(0.65 * rubric_before + 0.35 * holistic_before))
+            after = int(round(0.65 * rubric_after + 0.35 * holistic_after))
+        else:
+            before, after = holistic_before, holistic_after
+
+        cleaner_in_a = [_rewrite_ab_labels(s, swapped=swapped) for s in _clean_text_list(value.get("cleaner_in_a"), limit=4)]
+        cleaner_in_b = [_rewrite_ab_labels(s, swapped=swapped) for s in _clean_text_list(value.get("cleaner_in_b"), limit=4)]
+        remaining_in_a = [_rewrite_ab_labels(s, swapped=swapped) for s in _clean_text_list(value.get("remaining_in_a"), limit=3)]
+        remaining_in_b = [_rewrite_ab_labels(s, swapped=swapped) for s in _clean_text_list(value.get("remaining_in_b"), limit=3)]
+
+        whats_cleaner = cleaner_in_a if swapped else cleaner_in_b
+        whats_worse = cleaner_in_b if swapped else cleaner_in_a
+        whats_left = remaining_in_a if swapped else remaining_in_b
+
+        evidence = (whats_cleaner + [f"Regressed: {item}" for item in whats_worse])[:5]
+    else:
+        before = _score(value.get("before_score"), "before_score")
+        after = _score(value.get("after_score"), "after_score")
+        holistic_before, holistic_after = before, after
+        rubric = {}
+        evidence = _clean_text_list(value.get("evidence"), limit=5)
+        whats_cleaner = evidence
+        whats_left = []
+
     delta = after - before
     return {
         "comparable": True,
         "room_type": room_type,
         "before_score": before,
         "after_score": after,
+        "holistic_before": holistic_before,
+        "holistic_after": holistic_after,
         "improvement": delta,
         "verdict": _verdict(delta),
         "confidence": confidence,
         "summary": summary or "The room comparison was scored from the visible before and after states.",
         "evidence": evidence,
+        "rubric": rubric,
+        "whats_cleaner": whats_cleaner,
+        "whats_left": whats_left,
+        "blind_ab": is_blind_shape,
     }
 
 
-def score_images(before: Any, after: Any, heatmap: Any = None) -> dict[str, Any]:
+def score_images(
+    before: Any,
+    after: Any,
+    heatmap: Any = None,
+    *,
+    blind_swap: bool | None = None,
+) -> dict[str, Any]:
     before_url = validate_image_data_url(before, "before")
     after_url = validate_image_data_url(after, "after")
     heatmap_url = None
     if heatmap is not None:
         heatmap_url = validate_image_data_url(heatmap, "heatmap")
 
+    swapped = (secrets.randbelow(2) == 1) if blind_swap is None else bool(blind_swap)
+    image_a, image_b = (after_url, before_url) if swapped else (before_url, after_url)
+
     llm = load_llm_api()
     model = os.environ.get("IS_IT_CLEAN_MODEL", "").strip()
     client = llm.get_chat_client(model=model) if model else llm.get_chat_client()
 
     content: list[Any] = [
-        llm.text_part(USER_PROMPT + "\n\nIMAGE 1: BEFORE"),
-        llm.image_url_part(before_url),
-        llm.text_part("IMAGE 2: AFTER (registered to the BEFORE view when registration succeeded)"),
-        llm.image_url_part(after_url),
+        llm.text_part(USER_PROMPT + "\n\nIMAGE A:"),
+        llm.image_url_part(image_a),
+        llm.text_part("IMAGE B:"),
+        llm.image_url_part(image_b),
     ]
     if heatmap_url and _env_bool("IS_IT_CLEAN_INCLUDE_HEATMAP"):
         content.extend([llm.text_part(HEATMAP_NOTE), llm.image_url_part(heatmap_url)])
@@ -223,4 +374,4 @@ def score_images(before: Any, after: Any, heatmap: Any = None) -> dict[str, Any]
         ],
         temperature=0.0,
     )
-    return validate_model_result(parse_model_json(response))
+    return validate_model_result(parse_model_json(response), swapped=swapped)

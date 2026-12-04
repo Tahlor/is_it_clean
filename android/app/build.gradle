@@ -12,7 +12,13 @@ if (!resolvedWebAppUrl.startsWith("https://")) {
     throw new GradleException("webAppUrl must use HTTPS so camera access remains secure")
 }
 
-def ciVersionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+def resolvedUpdateManifestUrl = providers.gradleProperty("updateManifestUrl")
+        .orElse("https://data.taylorarchibald.com/6524483ea6dcbf7a346ee6f1bb94f500dc59769e20392e7f/is_it_clean/release.json")
+        .get()
+
+def baseVersionCode = 2
+def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0") as int
+def resolvedVersionCode = Math.max(baseVersionCode, ciRunNumber)
 
 android {
     namespace "com.taylorarchibald.isitclean"
@@ -22,9 +28,10 @@ android {
         applicationId "com.taylorarchibald.isitclean"
         minSdk 24
         targetSdk 36
-        versionCode ciVersionCode
-        versionName "1.0.${ciVersionCode}"
+        versionCode resolvedVersionCode
+        versionName "2.0.0"
         buildConfigField "String", "WEB_APP_URL", JsonOutput.toJson(resolvedWebAppUrl)
+        buildConfigField "String", "UPDATE_MANIFEST_URL", JsonOutput.toJson(resolvedUpdateManifestUrl)
     }
 
     buildFeatures {
@@ -36,4 +43,8 @@ android {
             minifyEnabled false
         }
     }
+}
+
+dependencies {
+    implementation "androidx.core:core:1.15.0"
 }

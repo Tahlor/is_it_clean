@@ -12,6 +12,8 @@ from scoring import ScoringError, score_images
 from shared_llm import SharedLLMUnavailable
 
 
+APP_VERSION = "2.0.0"
+
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(
     os.environ.get("IS_IT_CLEAN_MAX_REQUEST_BYTES", str(24 * 1024 * 1024))
@@ -27,7 +29,7 @@ def no_store(response):
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", app_version=APP_VERSION)
 
 
 @app.get("/manifest.webmanifest")
@@ -55,13 +57,16 @@ def service_worker():
 
 @app.get("/healthz")
 def healthz():
-    return jsonify(ok=True, service="is_it_clean")
+    return jsonify(ok=True, service="is_it_clean", version=APP_VERSION)
 
 
 @app.get("/api/config")
 def api_config():
     include_heatmap = os.environ.get("IS_IT_CLEAN_INCLUDE_HEATMAP", "0").strip().lower()
-    return jsonify(include_heatmap=include_heatmap in {"1", "true", "yes", "on"})
+    return jsonify(
+        include_heatmap=include_heatmap in {"1", "true", "yes", "on"},
+        version=APP_VERSION,
+    )
 
 
 @app.post("/api/score")

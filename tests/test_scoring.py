@@ -39,6 +39,70 @@ def test_validate_result_derives_delta_and_verdict():
     assert result["room_type"] == "bedroom"
 
 
+def test_validate_blind_ab_unswaps_scores_rubric_and_labels():
+    payload = {
+        "comparable": True,
+        "room_type": "kitchen",
+        "score_a": 88,
+        "score_b": 32,
+        "rubric_a": {
+            "floors": 90,
+            "surfaces": 85,
+            "linens": None,
+            "trash_dishes": 95,
+            "organization": 82,
+        },
+        "rubric_b": {
+            "floors": 40,
+            "surfaces": 25,
+            "linens": None,
+            "trash_dishes": 20,
+            "organization": 35,
+        },
+        "confidence": 0.91,
+        "summary": "Image A has clear counters compared to Image B.",
+        "cleaner_in_a": ["Counters cleared in Image A", "Dishes removed"],
+        "cleaner_in_b": [],
+        "remaining_in_a": ["One mug by the sink"],
+        "remaining_in_b": ["Sink full of dishes"],
+    }
+    # When swapped=True, Image A is AFTER and Image B is BEFORE.
+    result = validate_model_result(payload, swapped=True)
+    assert result["blind_ab"] is True
+    assert result["holistic_before"] == 32
+    assert result["holistic_after"] == 88
+    assert result["after_score"] > result["before_score"]
+    assert result["verdict"] == "much_cleaner"
+    assert set(result["rubric"].keys()) == {"floors", "surfaces", "trash_dishes", "organization"}
+    assert result["rubric"]["surfaces"] == {"before": 25, "after": 85, "delta": 60}
+    assert "After has clear counters compared to Before." == result["summary"]
+    assert result["whats_cleaner"][0] == "Counters cleared in After"
+    assert result["whats_left"] == ["One mug by the sink"]
+
+
+def test_validate_blind_ab_unswapped_false_keeps_order():
+    payload = {
+        "comparable": True,
+        "room_type": "desk",
+        "score_a": 30,
+        "score_b": 80,
+        "rubric_a": {"surfaces": 20},
+        "rubric_b": {"surfaces": 80},
+        "confidence": 0.85,
+        "summary": "Image B is tidier than Image A.",
+        "cleaner_in_a": [],
+        "cleaner_in_b": ["Papers stacked"],
+        "remaining_in_a": ["Cables tangled"],
+        "remaining_in_b": ["Sticky notes left"],
+    }
+    result = validate_model_result(payload, swapped=False)
+    assert result["holistic_before"] == 30
+    assert result["holistic_after"] == 80
+    assert result["whats_cleaner"] == ["Papers stacked"]
+    assert result["whats_left"] == ["Sticky notes left"]
+    assert result["summary"] == "After is tidier than Before."
+
+
 def test_validate_incomparable_does_not_require_scores():
     result = validate_model_result({
         "comparable": False,

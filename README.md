@@ -51,15 +51,19 @@ On iOS, the PWA is the default installable target. There is no separate native i
 
 ## Product flow
 
-1. Start the rear camera and take **Before**.
+1. Start the full-bleed camera HUD and take **Before** (saved locally in IndexedDB along with phone tilt/roll so you can lock your phone and clean).
 2. Clean the room.
-3. Return to the camera view. A ghost of the original photo plus live guidance helps reproduce the original framing.
-4. Take **After** once alignment is good (or explicitly capture anyway when a room has too few stable visual features).
-5. The browser aligns the images and generates a visual change heatmap.
-6. The server sends the before + aligned-after images to the shared `webapps/llm_providers` multimodal interface.
-7. Results show before score, after score, improvement, confidence, a before/after slider, and the heatmap.
+3. Tap **I'm done — Line up After**. Use **Edge Outlines**, **Ghost** (with opacity slider), **Hold-to-Flicker**, a **60fps IMU tilt reticle**, and live OpenCV homography guidance (with optional steady-lock auto-snap) to match the original shot.
+4. Immediately explore the **Layered Comparison Studio** (no waiting for an API call):
+   - **Fade** (0–100% transparency crossfade slider + quick-jump & hold-to-peek)
+   - **Split** (draggable vertical wipe)
+   - **Flicker** (hold or auto-blink A/B)
+   - **Heatmap** (exposure-normalized visual change overlay)
+5. Inspect the **Multidimensional Score Lab**:
+   - Instant local CV metrics (**Edge Reduction**, **High-Freq Noise Reduction**, **Open Surface Gain**, **Visual Change %**)
+   - Async **Blind A/B Vision AI Rubric** (randomly swaps Image A/B server-side to eliminate confirmation bias; scores Floors, Surfaces, Linens, Trash/Dishes, and Organization).
 
-No photos are persisted by this application. They live in browser memory and in the scoring request only.
+Active sessions stay in local browser storage on your device. No photos are persisted on the server.
 
 ## Why two systems?
 
