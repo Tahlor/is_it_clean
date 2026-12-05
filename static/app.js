@@ -488,22 +488,50 @@
 
   /* -------------------- OpenCV Registration -------------------- */
 
-  async function waitForOpenCv(timeoutMs = 10000) {
-    if (state.cv && typeof state.cv.Mat === "function") return state.cv;
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (window.cv) {
-        try {
-          if (typeof window.cv.then === "function") window.cv = await window.cv;
-          if (window.cv && typeof window.cv.Mat === "function") {
-            state.cv = window.cv;
-            return state.cv;
-          }
-        } catch (_) { /* keep polling */ }
-      }
-      await sleep(120);
+  let cvWaitPromise = null;
+
+  /**
+   * Wait until OpenCV.js is ready and store the module in state.cv.
+   * IMPORTANT: Always resolves to a boolean (true/false), NEVER the cv Module
+   * object itself, because OpenCV.js's Emscripten Module defines a self-returning
+   * `.then` method that causes an infinite microtask deadlock if passed to Promise.resolve().
+   */
+  function waitForOpenCv(timeoutMs = 12000) {
+    if (state.cv && typeof state.cv.Mat === "function") {
+      return Promise.resolve(true);
     }
-    return null;
+    if (cvWaitPromise) return cvWaitPromise;
+
+    cvWaitPromise = new Promise((resolve) => {
+      let settled = false;
+      let timerId = null;
+      const finish = (ready) => {
+        if (settled) return;
+        settled = true;
+        if (timerId) clearTimeout(timerId);
+        resolve(Boolean(ready));
+      };
+
+      const poll = () => {
+        if (settled) return;
+        const c = window.cv;
+        if (c && typeof c.Mat === "function") {
+          state.cv = c;
+          return finish(true);
+        }
+        timerId = setTimeout(poll, 180);
+      };
+
+      poll();
+      setTimeout(() => {
+        if (!settled) {
+          cvWaitPromise = null;
+          finish(false);
+        }
+      }, timeoutMs);
+    });
+
+    return cvWaitPromise;
   }
 
   function deleteFeatures(features) {
@@ -1522,8 +1550,8 @@
       await streamPromise;
       startHudRenderLoop();
 
-      waitForOpenCv().then((cv) => {
-        if (!cv || state.phase !== "camera-after") return;
+      waitForOpenCv().then((ready) => {
+        if (!ready || !state.cv || state.phase !== "camera-after") return;
         if (!state.beforeFeatures && state.beforeCanvas) {
           try {
             state.beforeFeatures = computeFeatures(state.beforeCanvas, LIVE_ALIGN_MAX);
