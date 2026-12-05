@@ -31,39 +31,39 @@ RUBRIC_KEYS = (
 )
 
 SYSTEM_PROMPT = """You are the scoring component for Is It Clean?.
-Judge only what is visibly supported by the supplied room photographs. Return JSON only.
+Judge only what is visibly supported by the supplied before/after photographs of a scene (a room, desk, yard, garage, or any real-world location). Return JSON only.
 Do not provide chain-of-thought or hidden reasoning; provide only the requested concise evidence.
-You are shown two photos of the same room labeled IMAGE A and IMAGE B in random order. Do NOT assume either image is the "before" or "after" photo.
+You are shown two photos of the same scene labeled IMAGE A and IMAGE B in random order. Do NOT assume either image is the "before" or "after" photo.
 """
 
-USER_PROMPT = """Compare IMAGE A and IMAGE B of the same room and score visible cleanliness/tidiness independently for each image.
+USER_PROMPT = """Compare IMAGE A and IMAGE B of the same scene (room, workspace, yard, garage, or outdoor/general scene) and score visible cleanliness, tidiness, or visual orderliness independently for each image.
 
 IMPORTANT: IMAGE A and IMAGE B are presented in randomized order. Do NOT assume IMAGE B is cleaner than IMAGE A.
 
 Use a 0-100 scale consistently:
-- 0: extreme visible disorder / trash / essentially no clear usable surfaces or floor
-- 25: very cluttered or visibly dirty
-- 50: mixed; significant clutter remains but some areas are orderly
-- 75: mostly clean and tidy with limited remaining clutter
+- 0: extreme visible disorder, clutter, debris, or trash
+- 25: very cluttered or visibly messy
+- 50: mixed; significant clutter or disorder remains alongside clearer areas
+- 75: mostly clean, clear, and orderly with limited remaining clutter
 - 100: exceptionally clean, clear, and orderly in what can actually be seen
 
-Score each applicable rubric category (0-100, or null if that category is not visible in the frame) for both IMAGE A and IMAGE B:
-- floors: clear walkways and floors vs. scattered items/debris
-- surfaces: clear horizontal surfaces (counters, desks, tables, nightstands) vs. clutter/dishes
-- linens: orderly bedding, pillows, blankets, or towels vs. crumpled/piled
-- trash_dishes: absence of visible trash, wrappers, dirty dishes, or spills
-- organization: items put away, drawers/doors closed, orderly grouping vs. strewn or relocated piles
+Score each applicable rubric category (0-100, or null if that category is not applicable/visible in this scene) for both IMAGE A and IMAGE B:
+- floors: clear floors, walkways, ground, or lawn vs. scattered items/debris
+- surfaces: clear horizontal surfaces (counters, desks, tables, shelves, patio) vs. clutter
+- linens: orderly bedding, pillows, blankets, or towels vs. crumpled/piled (null if not an indoor linen scene)
+- trash_dishes: absence of visible trash, wrappers, dirty dishes, yard debris, or spills
+- organization: items put away, drawers/doors closed, orderly arrangement vs. strewn or relocated piles
 
-Reward things being put away, clearer floors/surfaces, orderly soft surfaces, and removal of visible trash or dishes. Do NOT reward moving a pile from one messy location to another. Do not confuse decor, normal furniture, or ordinary room contents with dirt by default.
+Reward things being put away, clearer floors/ground/surfaces, orderly soft surfaces, and removal of visible trash, debris, or dishes. Do NOT reward moving a pile from one messy location to another. For non-cleaning outdoor or general scenes (e.g. weather/snow, landscape changes), still set comparable=true if they show the same view, describe the main visual differences neutrally, and score visible tidiness/orderliness fairly.
 
 Ignore irrelevant differences such as exposure/lighting, shadows, camera warping, doors or curtains opening/closing, people/pets passing through, or small framing differences. Do not infer invisible sanitation, germs, smell, or areas outside the frame.
 
-Set comparable=false when the two images do not show substantially the same room/view, a large part is blocked, alignment artifacts make comparison unreliable, or image quality is inadequate. When comparable=false, scores must be null.
+Set comparable=false ONLY when the two images do not show substantially the same location/view, a large part is blocked, severe alignment artifacts make comparison unreliable, or the images are not real comparable photos. When comparable=false, scores must be null.
 
 Return exactly one JSON object with this exact shape:
 {
   "comparable": true,
-  "room_type": "short inferred room type",
+  "room_type": "short inferred scene type (e.g. kitchen, desk, backyard, trail)",
   "score_a": 0,
   "score_b": 0,
   "rubric_a": {
@@ -82,10 +82,10 @@ Return exactly one JSON object with this exact shape:
   },
   "confidence": 0.0,
   "summary": "one short neutral sentence comparing Image A and Image B",
-  "cleaner_in_a": ["up to 4 short observations of things that are cleaner/tidier in IMAGE A than IMAGE B"],
-  "cleaner_in_b": ["up to 4 short observations of things that are cleaner/tidier in IMAGE B than IMAGE A"],
-  "remaining_in_a": ["up to 3 short observations of remaining mess visible in IMAGE A"],
-  "remaining_in_b": ["up to 3 short observations of remaining mess visible in IMAGE B"]
+  "cleaner_in_a": ["up to 4 short observations of things that are cleaner/tidier/clearer in IMAGE A than IMAGE B"],
+  "cleaner_in_b": ["up to 4 short observations of things that are cleaner/tidier/clearer in IMAGE B than IMAGE A"],
+  "remaining_in_a": ["up to 3 short observations of remaining mess or notable clutter visible in IMAGE A"],
+  "remaining_in_b": ["up to 3 short observations of remaining mess or notable clutter visible in IMAGE B"]
 }
 
 Confidence is 0.0-1.0 and describes confidence that this pair supports the scores.
