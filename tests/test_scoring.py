@@ -2,7 +2,13 @@ import base64
 
 import pytest
 
-from scoring import ScoringError, parse_model_json, validate_image_data_url, validate_model_result
+from scoring import (
+    ScoringError,
+    parse_model_json,
+    validate_image_data_url,
+    validate_model_result,
+    validate_single_result,
+)
 
 
 def tiny_image_url(kind="jpeg"):
@@ -128,3 +134,42 @@ def test_bad_score_is_rejected():
             "summary": "x",
             "evidence": [],
         })
+
+
+def test_validate_single_result_blends_rubric_and_holistic():
+    result = validate_single_result({
+        "scorable": True,
+        "room_type": "kitchen",
+        "score": 80,
+        "rubric": {
+            "floors": 90,
+            "surfaces": 80,
+            "linens": None,
+            "trash_dishes": 70,
+            "organization": 80,
+        },
+        "confidence": 0.9,
+        "summary": "Counters are mostly clear.",
+        "whats_clean": ["Floor is clear"],
+        "whats_left": ["A few mugs by sink"],
+    })
+    assert result["mode"] == "single"
+    assert result["scorable"] is True
+    assert result["score"] == 80
+    assert result["verdict"] == "mostly_clean"
+    assert set(result["rubric"].keys()) == {"floors", "surfaces", "trash_dishes", "organization"}
+    assert result["whats_clean"] == ["Floor is clear"]
+    assert result["whats_left"] == ["A few mugs by sink"]
+
+
+def test_validate_single_unscorable():
+    result = validate_single_result({
+        "scorable": False,
+        "room_type": "unknown",
+        "score": None,
+        "confidence": 0.1,
+        "summary": "Too blurry",
+    })
+    assert result["scorable"] is False
+    assert result["score"] is None
+    assert result["verdict"] == "not_scorable"

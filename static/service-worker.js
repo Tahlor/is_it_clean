@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "is-it-clean-shell-v6";
+const CACHE_NAME = "is-it-clean-shell-v7";
 const SHELL = [
   "./",
   "manifest.webmanifest",

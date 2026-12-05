@@ -37,6 +37,7 @@
     result: $("result"),
     backToSceneBtn: $("backToSceneBtn"),
     backSceneName: $("backSceneName"),
+    addNextCaptureBtn: $("addNextCaptureBtn"),
     retakeAfterTop: $("retakeAfterTop"),
     studioShotTitle: $("studioShotTitle"),
     studioTimestamp: $("studioTimestamp"),
@@ -48,6 +49,10 @@
     heatmapOverlay: $("heatmapOverlay"),
     splitLine: $("splitLine"),
     compareBadge: $("compareBadge"),
+    timelineBar: $("timelineBar"),
+    compareASelect: $("compareASelect"),
+    compareBSelect: $("compareBSelect"),
+    studioModesBar: $("studioModesBar"),
 
     fadeControls: $("fadeControls"),
     fadeRange: $("fadeRange"),
@@ -61,6 +66,9 @@
     heatmapRange: $("heatmapRange"),
     changedPercent: $("changedPercent"),
 
+    scoreLabHeading: $("scoreLabHeading"),
+    aiDeltaToggleWrap: $("aiDeltaToggleWrap"),
+    aiDeltaToggle: $("aiDeltaToggle"),
     roomType: $("roomType"),
     aiLoading: $("aiLoading"),
     aiReady: $("aiReady"),
@@ -69,6 +77,7 @@
     retryAiBtn: $("retryAiBtn"),
     delta: $("delta"),
     verdict: $("verdict"),
+    scorePairCompact: $("scorePairCompact"),
     beforeScore: $("beforeScore"),
     afterScore: $("afterScore"),
     summary: $("summary"),
@@ -156,6 +165,7 @@
     activeShotId: null,
     cameraTargetMode: "new-before", // new-before | after
     cameraTargetShotId: null,
+    cameraAppendMode: true, // true = add capture to timeline; false = replace latest
 
     stream: null,
     facingMode: "environment",
@@ -168,6 +178,7 @@
     afterCanvas: null,
     alignedCanvas: null,
     heatmapCanvas: null,
+    aiDeltaCanvas: null,
     warpValid: false,
     useWarp: true,
     cvMetrics: null,
@@ -184,10 +195,14 @@
     hudRafId: null,
     tickerId: null,
 
+    studioIsSingle: false,
+    compareAIndex: 0,
+    compareBIndex: 1,
+    includeDeltaForAi: localStorage.getItem("is_it_clean_include_delta") === "1",
     studioMode: "fade",
     fadeValue: 100,
     splitValue: 50,
-    heatmapOpacity: 0.75,
+    heatmapOpacity: 0.85,
     studioPeeking: false,
     autoBlinkId: null,
     blinkShowingBefore: false,
@@ -233,6 +248,49 @@
     } catch (_) {
       return "";
     }
+  }
+
+  function dayGroupLabel(ts) {
+    const d = new Date(ts || Date.now());
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((startOfToday - startOfDay) / 86400000);
+    if (diffDays === 0) return "Today";
+    if (diffDays === 1) return "Yesterday";
+    try {
+      return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    } catch (_) {
+      return "Earlier";
+    }
+  }
+
+  function ensureShotCaptures(shot) {
+    if (!shot) return shot;
+    if (Array.isArray(shot.captures) && shot.captures.length > 0) return shot;
+    const captures = [];
+    if (shot.beforeDataUrl) {
+      captures.push({
+        id: uid("cap"),
+        dataUrl: shot.beforeDataUrl,
+        alignedDataUrl: shot.beforeDataUrl,
+        warpValid: false,
+        orientation: shot.orientation || null,
+        takenAt: shot.createdAt || Date.now(),
+      });
+    }
+    if (shot.afterDataUrl) {
+      captures.push({
+        id: uid("cap"),
+        dataUrl: shot.afterDataUrl,
+        alignedDataUrl: shot.alignedDataUrl || shot.afterDataUrl,
+        warpValid: Boolean(shot.warpValid),
+        orientation: null,
+        takenAt: shot.completedAt || Date.now(),
+      });
+    }
+    shot.captures = captures;
+    return shot;
   }
 
   function getActiveScene() {
@@ -357,7 +415,7 @@
 
     scenes.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     state.scenes = scenes;
-    state.shots = shots;
+    state.shots = shots.map(ensureShotCaptures);
     const savedActive = localStorage.getItem("is_it_clean_active_scene");
     state.activeSceneId = scenes.some((s) => s.id === savedActive) ? savedActive : scenes[0].id;
   }
@@ -723,12 +781,8 @@
     const aNorm = new Float32Array(n);
     for (let i = 0; i < n; i++) aNorm[i] = Math.max(0, Math.min(255, (aGray[i] - aMean) * gain + bMean));
 
-    let bEdges = 0, aEdges = 0, bHf = 0, aHf = 0, bOpen = 0, aOpen = 0, innerCount = 0, changedCount = 0;
-    const heatCanvas = document.createElement("canvas");
-    heatCanvas.width = w; heatCanvas.height = h;
-    const hCtx = heatCanvas.getContext("2d");
-    const heatImg = hCtx.createImageData(w, h);
-    const hDst = heatImg.data;
+    let bEdges = 0, aEdges = 0, bHf = 0, aHf = 0, bOpen = 0, aOpen = 0, innerCount = 0;
+    const rawDiff = new Float32Array(n);
 
     for (let y = 1; y < h - 1; y++) {
       const row = y * w;
@@ -754,14 +808,65 @@
         const p = i * 4;
         const lDiff = Math.abs(bGray[i] - aNorm[i]);
         const cDiff = (Math.abs(bData[p] - aData[p]) + Math.abs(bData[p + 1] - aData[p + 1]) + Math.abs(bData[p + 2] - aData[p + 2])) / 3;
-        const diff = 0.65 * lDiff + 0.35 * cDiff;
-        if (diff > 26) {
-          changedCount++;
-          const t = Math.min(1, (diff - 26) / 75);
-          hDst[p] = Math.round(255 * Math.min(1, t * 1.6));
-          hDst[p + 1] = Math.round(220 * (1 - Math.abs(t - 0.45) * 1.8));
-          hDst[p + 2] = Math.round(60 + 195 * Math.max(0, 1 - t * 1.4));
-          hDst[p + 3] = Math.round(90 + 150 * t);
+        rawDiff[i] = 0.6 * lDiff + 0.4 * cDiff;
+      }
+    }
+
+    // Separable 5x5 box blur on diff map so sensor noise disappears and real changes form solid blobs
+    const tmpDiff = new Float32Array(n);
+    const smoothDiff = new Float32Array(n);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 2; x < w - 2; x++) {
+        const i = row + x;
+        tmpDiff[i] = (rawDiff[i - 2] + rawDiff[i - 1] + rawDiff[i] + rawDiff[i + 1] + rawDiff[i + 2]) * 0.2;
+      }
+    }
+    for (let y = 2; y < h - 2; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        smoothDiff[i] = (tmpDiff[i - 2 * w] + tmpDiff[i - w] + tmpDiff[i] + tmpDiff[i + w] + tmpDiff[i + 2 * w]) * 0.2;
+      }
+    }
+
+    // Binary changed mask + punchy glow + crisp bright contour outlines
+    const mask = new Uint8Array(n);
+    let changedCount = 0;
+    for (let i = 0; i < n; i++) {
+      if (valid[i] && smoothDiff[i] > 21) {
+        mask[i] = 1;
+        changedCount++;
+      }
+    }
+
+    const heatCanvas = document.createElement("canvas");
+    heatCanvas.width = w; heatCanvas.height = h;
+    const hCtx = heatCanvas.getContext("2d");
+    const heatImg = hCtx.createImageData(w, h);
+    const hDst = heatImg.data;
+
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        const p = i * 4;
+        if (!mask[i]) {
+          // Subtle dark dim on unchanged areas so changed zones pop immediately
+          hDst[p] = 8; hDst[p + 1] = 14; hDst[p + 2] = 12; hDst[p + 3] = 115;
+          continue;
+        }
+        const isEdge = !mask[i - 1] || !mask[i + 1] || !mask[i - w] || !mask[i + w];
+        if (isEdge) {
+          // Crisp neon-yellow contour outline around every changed blob
+          hDst[p] = 255; hDst[p + 1] = 242; hDst[p + 2] = 56; hDst[p + 3] = 255;
+        } else {
+          const t = Math.min(1, (smoothDiff[i] - 21) / 55);
+          // Vivid amber -> coral -> hot magenta fill
+          hDst[p] = 255;
+          hDst[p + 1] = Math.round(185 * (1 - t * 0.85));
+          hDst[p + 2] = Math.round(40 + 180 * t);
+          hDst[p + 3] = Math.round(135 + 85 * t);
         }
       }
     }
@@ -770,8 +875,17 @@
     const fullHeat = document.createElement("canvas");
     fullHeat.width = beforeCanvas.width; fullHeat.height = beforeCanvas.height;
     const fCtx = fullHeat.getContext("2d");
-    fCtx.filter = "blur(3px)";
+    fCtx.imageSmoothingEnabled = true;
     fCtx.drawImage(heatCanvas, 0, 0, fullHeat.width, fullHeat.height);
+
+    // Composited Change-Focus image for Gemini (After photo + outlined changed blobs)
+    const aiDeltaCanvas = document.createElement("canvas");
+    aiDeltaCanvas.width = beforeCanvas.width; aiDeltaCanvas.height = beforeCanvas.height;
+    const adCtx = aiDeltaCanvas.getContext("2d", { alpha: false });
+    adCtx.drawImage(afterCanvas, 0, 0, aiDeltaCanvas.width, aiDeltaCanvas.height);
+    adCtx.globalAlpha = 0.85;
+    adCtx.drawImage(fullHeat, 0, 0, aiDeltaCanvas.width, aiDeltaCanvas.height);
+    adCtx.globalAlpha = 1;
 
     const denom = Math.max(1, innerCount);
     const bEdgePct = (bEdges / denom) * 100, aEdgePct = (aEdges / denom) * 100;
@@ -780,6 +894,7 @@
 
     return {
       heatmapCanvas: fullHeat,
+      aiDeltaCanvas,
       changedPercent: Math.min(100, Math.round((changedCount / denom) * 100)),
       edgeReductionPct: Math.max(-100, Math.min(100, bEdgePct > 0.2 ? Math.round(((bEdgePct - aEdgePct) / bEdgePct) * 100) : 0)),
       beforeEdgePct: Math.round(bEdgePct * 10) / 10,
@@ -788,6 +903,38 @@
       openSurfaceGainPts: Math.round(aOpenPct - bOpenPct),
       beforeOpenPct: Math.round(bOpenPct),
       afterOpenPct: Math.round(aOpenPct),
+    };
+  }
+
+  function computeSinglePhotoCvMetrics(canvas) {
+    const small = scaledCanvas(canvas, METRIC_MAX);
+    const w = small.width, h = small.height;
+    const data = small.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    const n = w * h;
+    const gray = new Float32Array(n);
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      gray[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    }
+    let edges = 0, open = 0, hf = 0, count = 0;
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        count++;
+        const gx = -gray[i - w - 1] + gray[i - w + 1] - 2 * gray[i - 1] + 2 * gray[i + 1] - gray[i + w - 1] + gray[i + w + 1];
+        const gy = -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1] + gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1];
+        const mag = Math.abs(gx) + Math.abs(gy);
+        const lap = Math.abs(4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - w] - gray[i + w]);
+        if (mag > 110) edges++;
+        if (mag < 38) open++;
+        hf += lap;
+      }
+    }
+    const denom = Math.max(1, count);
+    return {
+      edgePct: Math.round((edges / denom) * 1000) / 10,
+      openPct: Math.round((open / denom) * 100),
+      hfMean: Math.round((hf / denom) * 10) / 10,
     };
   }
 
@@ -1171,33 +1318,56 @@
       : `${waiting > 0 ? `${waiting} waiting for After` : "All shots compared"} · tap any completed shot to fade & compare.`;
 
     els.shotList.replaceChildren();
+    // Group shots automatically by day (Today, Yesterday, formatted date)
+    const groups = new Map();
     for (const shot of shots) {
-      els.shotList.appendChild(buildShotCard(shot));
+      const label = dayGroupLabel(shot.createdAt);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(shot);
+    }
+    const multipleDays = groups.size > 1;
+    for (const [label, list] of groups.entries()) {
+      const grp = document.createElement("div");
+      grp.className = "day-group";
+      if (multipleDays || label !== "Today") {
+        const heading = document.createElement("p");
+        heading.className = "day-label";
+        heading.textContent = label;
+        grp.appendChild(heading);
+      }
+      for (const shot of list) grp.appendChild(buildShotCard(shot));
+      els.shotList.appendChild(grp);
     }
   }
 
   function buildShotCard(shot) {
-    const isDone = shot.status === "done";
+    ensureShotCaptures(shot);
+    const caps = shot.captures;
+    const isDone = caps.length >= 2;
     const card = document.createElement("article");
     card.className = `shot-card ${isDone ? "is-done" : "is-waiting"}`;
 
     const thumb = document.createElement("div");
     thumb.className = "shot-thumb";
-    if (isDone && shot.afterDataUrl) {
+    if (isDone) {
+      const first = caps[0];
+      const latest = caps[caps.length - 1];
       const split = document.createElement("div");
       split.className = "shot-thumb-split";
-      const imgB = document.createElement("img"); imgB.src = shot.beforeDataUrl; imgB.alt = `${shot.label} before`;
-      const imgA = document.createElement("img"); imgA.src = shot.alignedDataUrl || shot.afterDataUrl; imgA.alt = `${shot.label} after`;
+      const imgB = document.createElement("img"); imgB.src = first.dataUrl; imgB.alt = `${shot.label} before`;
+      const imgA = document.createElement("img"); imgA.src = latest.alignedDataUrl || latest.dataUrl; imgA.alt = `${shot.label} after`;
       const div = document.createElement("div"); div.className = "shot-thumb-divider";
       split.append(imgB, imgA, div);
       thumb.appendChild(split);
     } else {
-      const img = document.createElement("img"); img.src = shot.beforeDataUrl; img.alt = `${shot.label} before`;
+      const img = document.createElement("img"); img.src = caps[0]?.dataUrl || shot.beforeDataUrl; img.alt = `${shot.label} photo`;
       thumb.appendChild(img);
     }
     const badge = document.createElement("span");
     badge.className = `thumb-status ${isDone ? "done" : "waiting"}`;
-    badge.textContent = isDone ? "Compared" : `Waiting · ${formatElapsed(shot.createdAt)}`;
+    badge.textContent = isDone
+      ? (caps.length > 2 ? `${caps.length} photos` : "Compared")
+      : `1 photo · ${formatElapsed(shot.createdAt)}`;
     thumb.appendChild(badge);
 
     const body = document.createElement("div");
@@ -1208,53 +1378,64 @@
     const meta = document.createElement("div");
     meta.className = "shot-meta";
     meta.textContent = isDone
-      ? `Before ${formatTime(shot.createdAt)} → After ${formatTime(shot.completedAt || shot.createdAt)}`
-      : `Before taken at ${formatTime(shot.createdAt)}`;
+      ? `${formatTime(caps[0].takenAt)} → ${formatTime(caps[caps.length - 1].takenAt)}`
+      : `Taken at ${formatTime(shot.createdAt)}`;
     body.append(title, meta);
 
-    if (isDone) {
-      const strip = document.createElement("div");
-      strip.className = "shot-score-strip";
-      if (shot.aiResult && shot.aiResult.comparable) {
-        const d = Number(shot.aiResult.improvement || 0);
-        const chip = document.createElement("span");
-        chip.className = `score-chip ${d > 3 ? "pos" : d < -3 ? "neg" : "neutral"}`;
-        chip.textContent = `AI ${d > 0 ? "+" : ""}${d} (${shot.aiResult.before_score}→${shot.aiResult.after_score})`;
-        strip.appendChild(chip);
-      }
-      if (shot.cvMetrics) {
-        const e = shot.cvMetrics.edgeReductionPct;
-        const chip = document.createElement("span");
-        chip.className = `score-chip ${e > 3 ? "pos" : e < -3 ? "neg" : "neutral"}`;
-        chip.textContent = `Edges ${e > 0 ? "+" : ""}${e}%`;
-        strip.appendChild(chip);
-      }
-      if (strip.children.length > 0) body.appendChild(strip);
+    // Score chips (either pairwise or single-photo!)
+    const strip = document.createElement("div");
+    strip.className = "shot-score-strip";
+    if (isDone && shot.aiResult && shot.aiResult.comparable) {
+      const d = Number(shot.aiResult.improvement || 0);
+      const chip = document.createElement("span");
+      chip.className = `score-chip ${d > 3 ? "pos" : d < -3 ? "neg" : "neutral"}`;
+      chip.textContent = `AI ${d > 0 ? "+" : ""}${d} (${shot.aiResult.before_score}→${shot.aiResult.after_score})`;
+      strip.appendChild(chip);
+    } else if (!isDone && shot.singleAiResult && shot.singleAiResult.scorable) {
+      const s = Number(shot.singleAiResult.score);
+      const chip = document.createElement("span");
+      chip.className = `score-chip ${s >= 70 ? "pos" : s < 45 ? "neg" : "neutral"}`;
+      chip.textContent = `Cleanliness ${s}/100`;
+      strip.appendChild(chip);
     }
+    if (isDone && shot.cvMetrics) {
+      const e = shot.cvMetrics.edgeReductionPct;
+      const chip = document.createElement("span");
+      chip.className = `score-chip ${e > 3 ? "pos" : e < -3 ? "neg" : "neutral"}`;
+      chip.textContent = `Edges ${e > 0 ? "+" : ""}${e}%`;
+      strip.appendChild(chip);
+    }
+    if (strip.children.length > 0) body.appendChild(strip);
 
     const actions = document.createElement("div");
     actions.className = "shot-actions";
     if (isDone) {
       const openBtn = document.createElement("button");
       openBtn.type = "button"; openBtn.className = "primary"; openBtn.textContent = "Open Fade Studio";
-      openBtn.addEventListener("click", (e) => { e.stopPropagation(); openCompletedShot(shot.id); });
+      openBtn.addEventListener("click", (e) => { e.stopPropagation(); openShotStudio(shot.id); });
       actions.appendChild(openBtn);
 
-      const retakeBtn = document.createElement("button");
-      retakeBtn.type = "button"; retakeBtn.className = "shot-icon-btn"; retakeBtn.textContent = "Retake After";
-      retakeBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id); });
-      actions.appendChild(retakeBtn);
+      const addNextBtn = document.createElement("button");
+      addNextBtn.type = "button"; addNextBtn.className = "shot-icon-btn"; addNextBtn.textContent = "＋ Add shot";
+      addNextBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id, true); });
+      actions.appendChild(addNextBtn);
     } else {
       const afterBtn = document.createElement("button");
       afterBtn.type = "button"; afterBtn.className = "primary"; afterBtn.textContent = "Line up After";
-      afterBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id); });
+      afterBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id, true); });
       actions.appendChild(afterBtn);
+
+      const scoreSingleBtn = document.createElement("button");
+      scoreSingleBtn.type = "button"; scoreSingleBtn.className = "shot-icon-btn"; scoreSingleBtn.textContent = "Score photo";
+      scoreSingleBtn.addEventListener("click", (e) => { e.stopPropagation(); openShotStudio(shot.id); });
+      actions.appendChild(scoreSingleBtn);
 
       const fileBtn = document.createElement("button");
       fileBtn.type = "button"; fileBtn.className = "shot-icon-btn"; fileBtn.textContent = "Pick file";
       fileBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         state.singleFileTarget = { mode: "after", shotId: shot.id };
+        state.cameraAppendMode = true;
         els.singleFileInput.value = "";
         els.singleFileInput.click();
       });
@@ -1269,7 +1450,7 @@
 
     body.appendChild(actions);
     card.append(thumb, body);
-    if (isDone) card.addEventListener("click", () => openCompletedShot(shot.id));
+    if (isDone) card.addEventListener("click", () => openShotStudio(shot.id));
     return card;
   }
 
@@ -1301,12 +1482,14 @@
     }
   }
 
-  async function enterCameraAfterForShot(shotId) {
-    const shot = getShot(shotId);
-    if (!shot || !shot.beforeDataUrl) return;
+  async function enterCameraAfterForShot(shotId, appendMode = true) {
+    const shot = ensureShotCaptures(getShot(shotId));
+    const refCap = shot?.captures?.[0];
+    if (!shot || !refCap?.dataUrl) return;
     state.activeShotId = shot.id;
     state.cameraTargetMode = "after";
     state.cameraTargetShotId = shot.id;
+    state.cameraAppendMode = appendMode;
 
     setScreen("camera-after");
     show(els.afterControls, true);
@@ -1320,10 +1503,10 @@
     enableOrientationSensorNonBlocking();
     try {
       const streamPromise = openCameraStream();
-      const img = await loadImageFromUrl(shot.beforeDataUrl);
+      const img = await loadImageFromUrl(refCap.dataUrl);
       state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
       state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
-      state.beforeOrientation = shot.orientation || null;
+      state.beforeOrientation = refCap.orientation || shot.orientation || null;
       deleteFeatures(state.beforeFeatures);
       state.beforeFeatures = null;
 
@@ -1359,20 +1542,26 @@
     const scene = getActiveScene();
     if (!scene) return;
     const existing = getShotsForScene(scene.id);
+    const now = Date.now();
+    const url = canvasDataUrl(canvas, 0.86);
     const shot = {
       id: uid("sh"),
       sceneId: scene.id,
       label: `Shot ${existing.length + 1}`,
       status: "waiting",
-      createdAt: Date.now(),
+      createdAt: now,
       completedAt: null,
-      beforeDataUrl: canvasDataUrl(canvas, 0.86),
+      beforeDataUrl: url,
       afterDataUrl: null,
       alignedDataUrl: null,
       warpValid: false,
       orientation,
+      captures: [
+        { id: uid("cap"), dataUrl: url, alignedDataUrl: url, warpValid: false, orientation, takenAt: now },
+      ],
       cvMetrics: null,
       aiResult: null,
+      singleAiResult: null,
     };
     await upsertShot(shot);
     setScreen("scene");
@@ -1390,90 +1579,139 @@
   /* -------------------- Comparison Studio & Async AI -------------------- */
 
   async function finalizeShotComparison(shotId, afterCanvas) {
-    const shot = getShot(shotId);
+    const shot = ensureShotCaptures(getShot(shotId));
     if (!shot) return;
     state.activeShotId = shot.id;
-    if (!state.beforeCanvas && shot.beforeDataUrl) {
-      const img = await loadImageFromUrl(shot.beforeDataUrl);
+
+    const refCap = shot.captures[0];
+    if (!state.beforeCanvas && refCap?.dataUrl) {
+      const img = await loadImageFromUrl(refCap.dataUrl);
       state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
     }
-    state.afterCanvas = afterCanvas;
-
-    setScreen("result");
-    populateStudioHeader(shot);
 
     let alignment = null;
     if (state.cv) {
-      try { alignment = estimateHomography(state.beforeCanvas, state.afterCanvas, 900); }
+      try { alignment = estimateHomography(state.beforeCanvas, afterCanvas, 900); }
       catch (_) { alignment = null; }
     }
 
-    if (alignment && alignment.inliers >= 8) {
-      state.alignedCanvas = warpAfter(state.afterCanvas, state.beforeCanvas, alignment);
-      state.warpValid = true; state.useWarp = true;
-      els.warpToggleBtn.textContent = `Aligned ✓ (${alignment.score}%)`;
-      els.warpToggleBtn.classList.add("active");
-      els.warpToggleBtn.disabled = false;
+    const warpValid = Boolean(alignment && alignment.inliers >= 8);
+    const alignedCanvas = warpValid ? warpAfter(afterCanvas, state.beforeCanvas, alignment) : cloneCanvas(afterCanvas);
+
+    const newCapture = {
+      id: uid("cap"),
+      dataUrl: canvasDataUrl(afterCanvas, 0.85),
+      alignedDataUrl: warpValid ? canvasDataUrl(alignedCanvas, 0.85) : null,
+      warpValid,
+      orientation: state.liveOrientation ? { ...state.liveOrientation } : null,
+      takenAt: Date.now(),
+    };
+
+    if (!state.cameraAppendMode && shot.captures.length >= 2) {
+      shot.captures[shot.captures.length - 1] = newCapture;
     } else {
-      state.alignedCanvas = cloneCanvas(state.afterCanvas);
-      state.warpValid = false; state.useWarp = false;
-      els.warpToggleBtn.textContent = "Raw (no lock)";
-      els.warpToggleBtn.classList.remove("active");
-      els.warpToggleBtn.disabled = true;
+      shot.captures.push(newCapture);
     }
 
-    const activeAfter = state.useWarp ? state.alignedCanvas : state.afterCanvas;
-    const local = computeLocalMetricsAndHeatmap(state.beforeCanvas, activeAfter);
-    state.heatmapCanvas = local.heatmapCanvas;
-    const metricsSummary = {
-      changedPercent: local.changedPercent,
-      edgeReductionPct: local.edgeReductionPct,
-      beforeEdgePct: local.beforeEdgePct,
-      afterEdgePct: local.afterEdgePct,
-      hfReductionPct: local.hfReductionPct,
-      openSurfaceGainPts: local.openSurfaceGainPts,
-      beforeOpenPct: local.beforeOpenPct,
-      afterOpenPct: local.afterOpenPct,
-    };
-    state.cvMetrics = metricsSummary;
-
     shot.status = "done";
-    shot.completedAt = Date.now();
-    shot.afterDataUrl = canvasDataUrl(state.afterCanvas, 0.85);
-    shot.alignedDataUrl = state.warpValid ? canvasDataUrl(state.alignedCanvas, 0.85) : null;
-    shot.warpValid = state.warpValid;
-    shot.cvMetrics = metricsSummary;
+    shot.completedAt = newCapture.takenAt;
+    shot.afterDataUrl = newCapture.dataUrl;
+    shot.alignedDataUrl = newCapture.alignedDataUrl;
+    shot.warpValid = warpValid;
     shot.aiResult = null;
     await upsertShot(shot);
     renderSidebar();
 
-    els.beforeImage.src = shot.beforeDataUrl;
-    els.afterImage.src = shot.alignedDataUrl || shot.afterDataUrl;
-    els.heatmapOverlay.src = state.heatmapCanvas.toDataURL("image/png");
-    els.changedPercent.textContent = `About ${metricsSummary.changedPercent}% of the aligned view changed (exposure-normalized).`;
-
-    renderCvMetrics(metricsSummary);
-    setStudioMode("fade");
-    setFadeValue(100);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-
-    requestAiScore(shot.id);
+    await openShotStudio(shot.id, 0, shot.captures.length - 1, true);
   }
 
-  async function openCompletedShot(shotId) {
-    const shot = getShot(shotId);
-    if (!shot || !shot.beforeDataUrl || !shot.afterDataUrl) return;
+  function populateTimelineSelectors(shot) {
+    const caps = shot.captures;
+    const multi = caps.length >= 3;
+    show(els.timelineBar, multi);
+    if (!multi) return;
+
+    els.compareASelect.replaceChildren();
+    els.compareBSelect.replaceChildren();
+    caps.forEach((cap, idx) => {
+      const text = `#${idx + 1} · ${dayGroupLabel(cap.takenAt)} ${formatTime(cap.takenAt)}`;
+      const optA = document.createElement("option");
+      optA.value = String(idx); optA.textContent = text;
+      const optB = document.createElement("option");
+      optB.value = String(idx); optB.textContent = text;
+      els.compareASelect.appendChild(optA);
+      els.compareBSelect.appendChild(optB);
+    });
+    els.compareASelect.value = String(state.compareAIndex);
+    els.compareBSelect.value = String(state.compareBIndex);
+  }
+
+  async function openShotStudio(shotId, idxA = null, idxB = null, forceFreshAi = false) {
+    const shot = ensureShotCaptures(getShot(shotId));
+    if (!shot || !shot.captures.length) return;
     state.activeShotId = shot.id;
+    const caps = shot.captures;
 
-    const [bImg, aImg] = await Promise.all([
-      loadImageFromUrl(shot.beforeDataUrl),
-      loadImageFromUrl(shot.afterDataUrl),
+    // Single-photo cleanliness mode!
+    if (caps.length === 1) {
+      state.studioIsSingle = true;
+      const img = await loadImageFromUrl(caps[0].dataUrl);
+      state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
+      state.afterCanvas = null;
+      state.alignedCanvas = null;
+      state.heatmapCanvas = null;
+      state.aiDeltaCanvas = null;
+
+      setScreen("result");
+      const scene = getActiveScene();
+      els.studioShotTitle.textContent = `${scene ? scene.name + " · " : ""}${shot.label || "Shot"}`;
+      els.studioTimestamp.textContent = `Single photo · ${dayGroupLabel(caps[0].takenAt)} ${formatTime(caps[0].takenAt)}`;
+      els.scoreLabHeading.textContent = "Is it clean?";
+      show(els.warpToggleBtn, false);
+      show(els.retakeAfterTop, false);
+      show(els.timelineBar, false);
+      show(els.studioModesBar, false);
+      show(els.fadeControls, false);
+      show(els.splitControls, false);
+      show(els.flickerControls, false);
+      show(els.heatmapControls, false);
+      show(els.splitLine, false);
+      show(els.heatmapOverlay, false);
+      show(els.afterLayer, false);
+      show(els.aiDeltaToggleWrap, false);
+
+      els.beforeImage.src = caps[0].dataUrl;
+      els.compareBadge.textContent = "Single photo";
+
+      const singleCv = computeSinglePhotoCvMetrics(state.beforeCanvas);
+      renderSingleCvMetrics(singleCv);
+
+      if (shot.singleAiResult && !forceFreshAi) renderSingleAiResult(shot.singleAiResult);
+      else requestSingleAiScore(shot.id);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    // Pairwise Before <-> After mode (supports 2 or 3+ timeline captures!)
+    state.studioIsSingle = false;
+    state.compareAIndex = idxA != null ? Math.max(0, Math.min(caps.length - 1, idxA)) : 0;
+    state.compareBIndex = idxB != null ? Math.max(0, Math.min(caps.length - 1, idxB)) : caps.length - 1;
+    if (state.compareAIndex === state.compareBIndex) {
+      state.compareAIndex = 0;
+      state.compareBIndex = caps.length - 1;
+    }
+
+    const capA = caps[state.compareAIndex];
+    const capB = caps[state.compareBIndex];
+    const [imgA, imgB] = await Promise.all([
+      loadImageFromUrl(capA.alignedDataUrl || capA.dataUrl),
+      loadImageFromUrl(capB.dataUrl),
     ]);
-    state.beforeCanvas = canvasFromImage(bImg, CAPTURE_MAX);
-    state.afterCanvas = canvasFromImage(aImg, CAPTURE_MAX);
+    state.beforeCanvas = canvasFromImage(imgA, CAPTURE_MAX);
+    state.afterCanvas = canvasFromImage(imgB, CAPTURE_MAX);
 
-    if (shot.alignedDataUrl) {
-      const alImg = await loadImageFromUrl(shot.alignedDataUrl);
+    if (capB.alignedDataUrl && capB.warpValid) {
+      const alImg = await loadImageFromUrl(capB.alignedDataUrl);
       state.alignedCanvas = canvasFromImage(alImg, CAPTURE_MAX);
       state.warpValid = true; state.useWarp = true;
       els.warpToggleBtn.textContent = "Aligned ✓";
@@ -1490,30 +1728,74 @@
     const activeAfter = state.useWarp ? state.alignedCanvas : state.afterCanvas;
     const local = computeLocalMetricsAndHeatmap(state.beforeCanvas, activeAfter);
     state.heatmapCanvas = local.heatmapCanvas;
-    state.cvMetrics = shot.cvMetrics || local;
+    state.aiDeltaCanvas = local.aiDeltaCanvas;
+    state.cvMetrics = {
+      changedPercent: local.changedPercent,
+      edgeReductionPct: local.edgeReductionPct,
+      beforeEdgePct: local.beforeEdgePct,
+      afterEdgePct: local.afterEdgePct,
+      hfReductionPct: local.hfReductionPct,
+      openSurfaceGainPts: local.openSurfaceGainPts,
+      beforeOpenPct: local.beforeOpenPct,
+      afterOpenPct: local.afterOpenPct,
+    };
+
+    if (state.compareAIndex === 0 && state.compareBIndex === caps.length - 1) {
+      shot.cvMetrics = state.cvMetrics;
+      await upsertShot(shot);
+    }
 
     setScreen("result");
-    populateStudioHeader(shot);
+    show(els.warpToggleBtn, true);
+    show(els.retakeAfterTop, true);
+    show(els.studioModesBar, true);
+    show(els.afterLayer, true);
+    show(els.aiDeltaToggleWrap, true);
+    els.aiDeltaToggle.checked = state.includeDeltaForAi;
+    els.scoreLabHeading.textContent = "Is it cleaner?";
 
-    els.beforeImage.src = shot.beforeDataUrl;
-    els.afterImage.src = shot.alignedDataUrl || shot.afterDataUrl;
+    const scene = getActiveScene();
+    els.studioShotTitle.textContent = `${scene ? scene.name + " · " : ""}${shot.label || "Shot"}`;
+    els.studioTimestamp.textContent = `#${state.compareAIndex + 1} (${formatTime(capA.takenAt)}) → #${state.compareBIndex + 1} (${formatTime(capB.takenAt)})`;
+    populateTimelineSelectors(shot);
+
+    els.beforeImage.src = capA.alignedDataUrl || capA.dataUrl;
+    els.afterImage.src = state.useWarp ? (capB.alignedDataUrl || capB.dataUrl) : capB.dataUrl;
     els.heatmapOverlay.src = state.heatmapCanvas.toDataURL("image/png");
-    els.changedPercent.textContent = `About ${state.cvMetrics.changedPercent}% of the aligned view changed (exposure-normalized).`;
+    els.changedPercent.textContent = `About ${state.cvMetrics.changedPercent}% of the aligned view changed (outlined in yellow/magenta).`;
 
     renderCvMetrics(state.cvMetrics);
     setStudioMode("fade");
     setFadeValue(100);
 
-    if (shot.aiResult) renderAiResult(shot.aiResult);
+    const isDefaultPair = state.compareAIndex === 0 && state.compareBIndex === caps.length - 1;
+    if (isDefaultPair && shot.aiResult && !forceFreshAi) renderAiResult(shot.aiResult);
     else requestAiScore(shot.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function populateStudioHeader(shot) {
-    const scene = getActiveScene();
-    els.studioShotTitle.textContent = `${scene ? scene.name + " · " : ""}${shot.label || "Shot"}`;
-    els.studioTimestamp.textContent = `Before ${formatTime(shot.createdAt)}` +
-      (shot.completedAt ? ` → After ${formatTime(shot.completedAt)}` : "");
+  function renderSingleCvMetrics(m) {
+    els.cvEdgeDelta.textContent = `${m.edgePct}%`;
+    els.cvEdgeDelta.className = "metric-val";
+    els.cvEdgeBar.style.width = `${Math.min(100, m.edgePct * 2.5)}%`;
+    els.cvEdgeBar.className = "metric-bar-fill neutral";
+    els.cvEdgeDetail.textContent = "Current structural & clutter edge density";
+
+    els.cvHfDelta.textContent = `${m.hfMean}`;
+    els.cvHfDelta.className = "metric-val";
+    els.cvHfBar.style.width = `${Math.min(100, m.hfMean * 3)}%`;
+    els.cvHfBar.className = "metric-bar-fill neutral";
+    els.cvHfDetail.textContent = "High-frequency visual complexity index";
+
+    els.cvOpenDelta.textContent = `${m.openPct}%`;
+    els.cvOpenDelta.className = `metric-val ${m.openPct >= 55 ? "pos" : ""}`;
+    els.cvOpenBar.style.width = `${m.openPct}%`;
+    els.cvOpenBar.className = "metric-bar-fill";
+    els.cvOpenDetail.textContent = "Smooth open surfaces (floor, wall, counter)";
+
+    els.cvChangeVal.textContent = "—";
+    els.cvChangeBar.style.width = "0%";
+    els.cvChangeDetail.textContent = "Add a 2nd photo to measure before/after delta";
   }
 
   function renderCvMetrics(m) {
@@ -1541,6 +1823,93 @@
     els.cvChangeDetail.textContent = m.changedPercent < 4 ? "Very little changed in frame" : "Exposure-normalized changed pixels";
   }
 
+  async function requestSingleAiScore(shotId) {
+    if (state.aiAbortController) state.aiAbortController.abort();
+    const controller = new AbortController();
+    state.aiAbortController = controller;
+
+    els.roomType.textContent = "Scoring…";
+    show(els.aiLoading, true); show(els.aiReady, false); show(els.aiError, false);
+    show(els.rubricSection, false); show(els.notesSection, false);
+
+    try {
+      const res = await fetch("api/score-single", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: canvasDataUrl(state.beforeCanvas, 0.85) }),
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Scoring failed (${res.status})`);
+      if (controller.signal.aborted) return;
+
+      const shot = getShot(shotId);
+      if (shot) {
+        shot.singleAiResult = data;
+        await upsertShot(shot);
+      }
+      if (state.activeShotId === shotId && state.phase === "result" && state.studioIsSingle) {
+        renderSingleAiResult(data);
+      }
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      show(els.aiLoading, false);
+      show(els.aiError, true);
+      els.roomType.textContent = "CV Only";
+      els.aiErrorText.textContent = err.message || "AI scorer unavailable. Local CV metrics are ready below.";
+    }
+  }
+
+  function renderSingleAiResult(data) {
+    show(els.aiLoading, false);
+    if (!data.scorable) {
+      show(els.aiError, true);
+      els.roomType.textContent = "Not scorable";
+      els.aiErrorText.textContent = data.summary || "This photo wasn't clear enough to score.";
+      return;
+    }
+
+    show(els.aiReady, true);
+    show(els.scorePairCompact, false);
+    els.roomType.textContent = data.room_type || "Scene";
+    const s = Number(data.score || 0);
+    els.delta.textContent = `${s}/100`;
+    els.delta.className = `delta ${s < 45 ? "negative" : s < 70 ? "neutral" : ""}`;
+
+    const labels = { spotless: "Spotless", mostly_clean: "Mostly clean", mixed: "Mixed", cluttered: "Cluttered", very_messy: "Very messy" };
+    els.verdict.textContent = labels[data.verdict] || "Scored";
+    els.verdict.className = `verdict-pill ${s < 45 ? "negative" : ""}`;
+    els.summary.textContent = data.summary || "";
+    els.confidence.textContent = `${Math.round(Number(data.confidence || 0) * 100)}% confidence · Single-photo Gemini`;
+
+    const rubric = data.rubric || {};
+    const rubricLabels = { floors: "Floor / Ground", surfaces: "Surfaces", linens: "Linens & Bed", trash_dishes: "Trash & Debris", organization: "Orderliness" };
+    els.rubricList.replaceChildren();
+    const keys = Object.keys(rubric).filter((k) => rubricLabels[k]);
+    for (const key of keys) {
+      const val = rubric[key];
+      const row = document.createElement("div");
+      row.className = "rubric-row";
+      row.innerHTML = `
+        <span class="rubric-name">${rubricLabels[key]}</span>
+        <div class="rubric-track"><div class="rubric-after-bar" style="width:${val}%"></div></div>
+        <span class="rubric-nums">${val}/100</span>
+      `;
+      els.rubricList.appendChild(row);
+    }
+    show(els.rubricSection, keys.length > 0);
+
+    const clean = Array.isArray(data.whats_clean) ? data.whats_clean : [];
+    const left = Array.isArray(data.whats_left) ? data.whats_left : [];
+    els.whatsCleaner.replaceChildren();
+    els.whatsLeft.replaceChildren();
+    clean.forEach((txt) => { const li = document.createElement("li"); li.textContent = txt; els.whatsCleaner.appendChild(li); });
+    left.forEach((txt) => { const li = document.createElement("li"); li.textContent = txt; els.whatsLeft.appendChild(li); });
+    show(els.cleanerNotesWrap, clean.length > 0);
+    show(els.leftNotesWrap, left.length > 0);
+    show(els.notesSection, clean.length > 0 || left.length > 0);
+  }
+
   async function requestAiScore(shotId) {
     if (state.aiAbortController) state.aiAbortController.abort();
     const controller = new AbortController();
@@ -1555,7 +1924,8 @@
       const payload = {
         before: canvasDataUrl(state.beforeCanvas, 0.85),
         after: canvasDataUrl(activeAfter, 0.85),
-        heatmap: canvasDataUrl(state.heatmapCanvas, 0.8),
+        heatmap: state.aiDeltaCanvas ? canvasDataUrl(state.aiDeltaCanvas, 0.82) : null,
+        include_heatmap: state.includeDeltaForAi,
       };
       const res = await fetch("api/score", {
         method: "POST",
@@ -1567,12 +1937,12 @@
       if (!res.ok) throw new Error(data.error || `Scoring failed (${res.status})`);
       if (controller.signal.aborted) return;
 
-      const shot = getShot(shotId);
-      if (shot) {
+      const shot = ensureShotCaptures(getShot(shotId));
+      if (shot && state.compareAIndex === 0 && state.compareBIndex === shot.captures.length - 1) {
         shot.aiResult = data;
         await upsertShot(shot);
       }
-      if (state.activeShotId === shotId && state.phase === "result") {
+      if (state.activeShotId === shotId && state.phase === "result" && !state.studioIsSingle) {
         renderAiResult(data);
       }
     } catch (err) {
@@ -1594,6 +1964,7 @@
     }
 
     show(els.aiReady, true);
+    show(els.scorePairCompact, true);
     els.roomType.textContent = data.room_type || "Scene";
     const delta = Number(data.improvement || 0);
     els.delta.textContent = `${delta > 0 ? "+" : ""}${delta}`;
@@ -1607,7 +1978,9 @@
     els.afterScore.textContent = data.after_score;
     els.summary.textContent = data.summary || "";
     const conf = Math.round(Number(data.confidence || 0) * 100);
-    els.confidence.textContent = `${conf}% confidence` + (data.blind_ab ? " · Blind A/B Gemini" : "");
+    els.confidence.textContent = `${conf}% confidence`
+      + (data.blind_ab ? " · Blind A/B Gemini" : "")
+      + (data.used_heatmap ? " + Change Map" : "");
 
     const rubric = data.rubric || {};
     const rubricLabels = { floors: "Floor / Ground", surfaces: "Surfaces", linens: "Linens & Bed", trash_dishes: "Trash & Debris", organization: "Orderliness" };
@@ -1812,8 +2185,30 @@
   });
   els.backToSceneBtn.addEventListener("click", () => setScreen("scene"));
   els.backToSceneTop.addEventListener("click", () => setScreen("scene"));
+  els.addNextCaptureBtn.addEventListener("click", () => {
+    if (state.activeShotId) enterCameraAfterForShot(state.activeShotId, true);
+  });
   els.retakeAfterTop.addEventListener("click", () => {
-    if (state.activeShotId) enterCameraAfterForShot(state.activeShotId);
+    if (state.activeShotId) enterCameraAfterForShot(state.activeShotId, false);
+  });
+  els.compareASelect.addEventListener("change", () => {
+    if (!state.activeShotId) return;
+    const a = Number(els.compareASelect.value);
+    const b = Number(els.compareBSelect.value);
+    if (a !== b) openShotStudio(state.activeShotId, a, b, false);
+  });
+  els.compareBSelect.addEventListener("change", () => {
+    if (!state.activeShotId) return;
+    const a = Number(els.compareASelect.value);
+    const b = Number(els.compareBSelect.value);
+    if (a !== b) openShotStudio(state.activeShotId, a, b, false);
+  });
+  els.aiDeltaToggle.addEventListener("change", () => {
+    state.includeDeltaForAi = els.aiDeltaToggle.checked;
+    localStorage.setItem("is_it_clean_include_delta", state.includeDeltaForAi ? "1" : "0");
+    if (state.activeShotId && !state.studioIsSingle) {
+      requestAiScore(state.activeShotId);
+    }
   });
 
   els.clearDoneBtn.addEventListener("click", async () => {
@@ -1922,7 +2317,11 @@
   els.comparison.addEventListener("pointerup", endComparisonPeek);
   els.comparison.addEventListener("pointercancel", endComparisonPeek);
 
-  els.retryAiBtn.addEventListener("click", () => { if (state.activeShotId) requestAiScore(state.activeShotId); });
+  els.retryAiBtn.addEventListener("click", () => {
+    if (!state.activeShotId) return;
+    if (state.studioIsSingle) requestSingleAiScore(state.activeShotId);
+    else requestAiScore(state.activeShotId);
+  });
   els.errorNativeCam.addEventListener("click", () => {
     state.singleFileTarget = { mode: state.cameraTargetMode, shotId: state.cameraTargetShotId };
     els.nativeCameraInput.value = "";
@@ -1940,21 +2339,28 @@
     show(els.fileModal, false);
     const scene = getActiveScene();
     const existing = getShotsForScene(scene.id);
+    const now = Date.now();
+    const beforeUrl = canvasDataUrl(state.pickerBeforeCanvas, 0.85);
     const shot = {
       id: uid("sh"),
       sceneId: scene.id,
       label: `Shot ${existing.length + 1}`,
       status: "waiting",
-      createdAt: Date.now(),
+      createdAt: now,
       completedAt: null,
-      beforeDataUrl: canvasDataUrl(state.pickerBeforeCanvas, 0.85),
+      beforeDataUrl: beforeUrl,
       afterDataUrl: null,
       alignedDataUrl: null,
       warpValid: false,
       orientation: null,
+      captures: [
+        { id: uid("cap"), dataUrl: beforeUrl, alignedDataUrl: beforeUrl, warpValid: false, orientation: null, takenAt: now },
+      ],
       cvMetrics: null,
       aiResult: null,
+      singleAiResult: null,
     };
+    state.cameraAppendMode = true;
     await upsertShot(shot);
     state.beforeCanvas = state.pickerBeforeCanvas;
     state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);

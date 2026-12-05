@@ -75,3 +75,22 @@ def test_config_defaults_heatmap_off(monkeypatch):
     monkeypatch.delenv("IS_IT_CLEAN_INCLUDE_HEATMAP", raising=False)
     response = client().get("/api/config")
     assert response.get_json()["include_heatmap"] is False
+
+
+def test_score_single_endpoint(monkeypatch):
+    expected = {
+        "mode": "single",
+        "scorable": True,
+        "room_type": "desk",
+        "score": 76,
+        "verdict": "mostly_clean",
+        "confidence": 0.88,
+        "summary": "Mostly tidy desk.",
+        "rubric": {"surfaces": 76},
+        "whats_clean": ["Clear desktop"],
+        "whats_left": ["Loose cables"],
+    }
+    monkeypatch.setattr(app_module, "score_single_image", lambda img: expected)
+    response = client().post("/api/score-single", json={"image": "data:image/jpeg;base64,abc"})
+    assert response.status_code == 200
+    assert response.get_json() == expected

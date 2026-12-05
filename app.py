@@ -8,11 +8,11 @@ import os
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from scoring import ScoringError, score_images
+from scoring import ScoringError, score_images, score_single_image
 from shared_llm import SharedLLMUnavailable
 
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(
@@ -75,10 +75,14 @@ def api_score():
     if not isinstance(payload, dict):
         return jsonify(error="Expected a JSON request body."), 400
     try:
+        kwargs = {}
+        if "include_heatmap" in payload and payload.get("include_heatmap") is not None:
+            kwargs["include_heatmap"] = bool(payload.get("include_heatmap"))
         result = score_images(
             payload.get("before"),
             payload.get("after"),
             payload.get("heatmap"),
+            **kwargs,
         )
     except ScoringError as exc:
         return jsonify(error=str(exc)), 400
@@ -88,6 +92,24 @@ def api_score():
     except Exception:
         logging.exception("Vision scoring failed")
         return jsonify(error="The vision scorer could not complete this comparison."), 502
+    return jsonify(result)
+
+
+@app.post("/api/score-single")
+def api_score_single():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Expected a JSON request body."), 400
+    try:
+        result = score_single_image(payload.get("image"))
+    except ScoringError as exc:
+        return jsonify(error=str(exc)), 400
+    except SharedLLMUnavailable:
+        logging.exception("Shared LLM provider is unavailable")
+        return jsonify(error="The scoring service is not configured on this server."), 503
+    except Exception:
+        logging.exception("Single-photo vision scoring failed")
+        return jsonify(error="The vision scorer could not score this photo."), 502
     return jsonify(result)
 
 

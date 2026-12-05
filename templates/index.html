@@ -121,7 +121,10 @@
       <section id="result" class="result-stack hidden" aria-live="polite">
         <div class="studio-nav-row">
           <button id="backToSceneBtn" class="secondary small-btn" type="button">← Back to <span id="backSceneName">Scene</span></button>
-          <button id="retakeAfterTop" class="secondary small-btn" type="button">Retake After</button>
+          <div class="studio-nav-right">
+            <button id="addNextCaptureBtn" class="primary small-btn" type="button">＋ Add next shot</button>
+            <button id="retakeAfterTop" class="secondary small-btn" type="button">Retake latest</button>
+          </div>
         </div>
 
         <div class="card studio-card">
@@ -143,7 +146,20 @@
             <div id="compareBadge" class="compare-badge">After 100%</div>
           </div>
 
-          <div class="studio-modes" role="tablist" aria-label="Comparison view mode">
+          <!-- Compact Timeline Picker (ONLY shown when a shot has 3+ captures) -->
+          <div id="timelineBar" class="timeline-bar hidden">
+            <div class="timeline-pick">
+              <label for="compareASelect">A (Before)</label>
+              <select id="compareASelect" class="timeline-select"></select>
+            </div>
+            <span class="timeline-vs">vs</span>
+            <div class="timeline-pick">
+              <label for="compareBSelect">B (After)</label>
+              <select id="compareBSelect" class="timeline-select"></select>
+            </div>
+          </div>
+
+          <div id="studioModesBar" class="studio-modes" role="tablist" aria-label="Comparison view mode">
             <button class="mode-tab active" type="button" data-mode="fade" role="tab" aria-selected="true">Fade</button>
             <button class="mode-tab" type="button" data-mode="split" role="tab" aria-selected="false">Split</button>
             <button class="mode-tab" type="button" data-mode="flicker" role="tab" aria-selected="false">Flicker</button>
@@ -184,10 +200,10 @@
           <div id="heatmapControls" class="mode-panel hidden">
             <div class="slider-row">
               <span class="slider-label">Photo</span>
-              <input id="heatmapRange" class="studio-range" type="range" min="0" max="100" value="75" aria-label="Heatmap overlay strength">
-              <span class="slider-label">Heatmap</span>
+              <input id="heatmapRange" class="studio-range" type="range" min="0" max="100" value="85" aria-label="Heatmap overlay strength">
+              <span class="slider-label">Change Map</span>
             </div>
-            <p id="changedPercent" class="panel-tip">Highlights pixels that changed after lighting normalization.</p>
+            <p id="changedPercent" class="panel-tip">Outlined glowing regions highlight where pixels changed after lighting normalization.</p>
           </div>
         </div>
 
@@ -196,9 +212,15 @@
           <div class="studio-head">
             <div>
               <p class="eyebrow">Score Lab</p>
-              <h3>Is it cleaner?</h3>
+              <h3 id="scoreLabHeading">Is it cleaner?</h3>
             </div>
-            <span id="roomType" class="chip-muted">Measuring…</span>
+            <div class="lab-head-right">
+              <label id="aiDeltaToggleWrap" class="delta-toggle" title="Send the outlined Change Map as a 3rd attention-aid image to Gemini">
+                <input id="aiDeltaToggle" type="checkbox">
+                <span>Delta for AI</span>
+              </label>
+              <span id="roomType" class="chip-muted">Measuring…</span>
+            </div>
           </div>
 
           <div id="aiPanel" class="ai-panel">
@@ -216,7 +238,7 @@
                   <span id="delta" class="delta">+0</span>
                   <span id="verdict" class="verdict-pill">Cleaner</span>
                 </div>
-                <div class="score-pair-compact">
+                <div id="scorePairCompact" class="score-pair-compact">
                   <div><span>Before</span><strong id="beforeScore">—</strong></div>
                   <span class="arrow">→</span>
                   <div><span>After</span><strong id="afterScore">—</strong></div>

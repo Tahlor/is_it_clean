@@ -91,7 +91,49 @@ Return exactly one JSON object with this exact shape:
 Confidence is 0.0-1.0 and describes confidence that this pair supports the scores.
 """
 
-HEATMAP_NOTE = """A third image follows: CHANGE HEATMAP. It is only an attention aid showing where aligned pixels changed. Heatmap color/intensity does NOT mean cleaner or dirtier. Base the semantic judgment on IMAGE A and IMAGE B."""
+HEATMAP_NOTE = """A third image follows: CHANGE FOCUS MAP. Brightly outlined/glowing regions mark where aligned pixels changed between IMAGE A and IMAGE B (symmetric difference). It does NOT tell you which image is cleaner or dirtier — use it only as an attention spotlight so you don't miss subtle changes when comparing IMAGE A and IMAGE B."""
+
+SINGLE_SYSTEM_PROMPT = """You are the single-photo cleanliness scorer for Is It Clean?.
+Judge only what is visibly supported by the supplied photograph of a scene (room, desk, yard, garage, or any real-world location). Return JSON only.
+Do not provide chain-of-thought or hidden reasoning; provide only the requested concise observations.
+"""
+
+SINGLE_USER_PROMPT = """Inspect this single photograph of a scene (room, workspace, yard, garage, or outdoor/general scene) and score its visible cleanliness, tidiness, and visual orderliness.
+
+Use a 0-100 scale consistently:
+- 0: extreme visible disorder, clutter, debris, or trash
+- 25: very cluttered or visibly messy
+- 50: mixed; significant clutter or disorder remains alongside clearer areas
+- 75: mostly clean, clear, and orderly with limited remaining clutter
+- 100: exceptionally clean, clear, and orderly in what can actually be seen
+
+Score each applicable rubric category (0-100, or null if not applicable/visible in this scene):
+- floors: clear floors, walkways, ground, or lawn vs. scattered items/debris
+- surfaces: clear horizontal surfaces (counters, desks, tables, shelves, patio) vs. clutter
+- linens: orderly bedding, pillows, blankets, or towels vs. crumpled/piled (null if not applicable)
+- trash_dishes: absence of visible trash, wrappers, dirty dishes, yard debris, or spills
+- organization: items put away, drawers/doors closed, orderly arrangement vs. strewn piles
+
+Do not infer invisible sanitation, germs, smell, or areas outside the frame. Set scorable=false only if the image is too blurry, dark, blocked, or not a real scene.
+
+Return exactly one JSON object with this exact shape:
+{
+  "scorable": true,
+  "room_type": "short inferred scene type (e.g. kitchen, desk, backyard)",
+  "score": 0,
+  "rubric": {
+    "floors": 0,
+    "surfaces": 0,
+    "linens": null,
+    "trash_dishes": 0,
+    "organization": 0
+  },
+  "confidence": 0.0,
+  "summary": "one short user-facing sentence describing visible cleanliness",
+  "whats_clean": ["up to 4 short observations of areas that already look clean/orderly"],
+  "whats_left": ["up to 4 short observations of remaining mess or things to tidy"]
+}
+"""
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -344,6 +386,7 @@ def score_images(
     heatmap: Any = None,
     *,
     blind_swap: bool | None = None,
+    include_heatmap: bool | None = None,
 ) -> dict[str, Any]:
     before_url = validate_image_data_url(before, "before")
     after_url = validate_image_data_url(after, "after")
@@ -353,6 +396,13 @@ def score_images(
 
     swapped = (secrets.randbelow(2) == 1) if blind_swap is None else bool(blind_swap)
     image_a, image_b = (after_url, before_url) if swapped else (before_url, after_url)
+
+    use_heatmap = (
+        bool(include_heatmap)
+        if include_heatmap is not None
+        else _env_bool("IS_IT_CLEAN_INCLUDE_HEATMAP")
+    )
+    sent_heatmap = bool(heatmap_url and use_heatmap)
 
     llm = load_llm_api()
     model = os.environ.get("IS_IT_CLEAN_MODEL", "").strip()
@@ -364,7 +414,7 @@ def score_images(
         llm.text_part("IMAGE B:"),
         llm.image_url_part(image_b),
     ]
-    if heatmap_url and _env_bool("IS_IT_CLEAN_INCLUDE_HEATMAP"):
+    if sent_heatmap and heatmap_url:
         content.extend([llm.text_part(HEATMAP_NOTE), llm.image_url_part(heatmap_url)])
 
     response = client.complete_chat(
@@ -374,4 +424,89 @@ def score_images(
         ],
         temperature=0.0,
     )
-    return validate_model_result(parse_model_json(response), swapped=swapped)
+    result = validate_model_result(parse_model_json(response), swapped=swapped)
+    result["used_heatmap"] = sent_heatmap
+    return result
+
+
+def _single_verdict(score: int) -> str:
+    if score >= 88:
+        return "spotless"
+    if score >= 70:
+        return "mostly_clean"
+    if score >= 45:
+        return "mixed"
+    if score >= 25:
+        return "cluttered"
+    return "very_messy"
+
+
+def validate_single_result(value: dict[str, Any]) -> dict[str, Any]:
+    scorable = value.get("scorable")
+    if not isinstance(scorable, bool):
+        raise ScoringError("scorable must be true or false")
+
+    room_type = _clean_text(value.get("room_type"), max_len=60, fallback="scene") or "scene"
+    confidence = _confidence(value.get("confidence"))
+    summary = _clean_text(value.get("summary"), max_len=320)
+
+    if not scorable:
+        return {
+            "mode": "single",
+            "scorable": False,
+            "room_type": room_type,
+            "score": None,
+            "verdict": "not_scorable",
+            "confidence": confidence,
+            "summary": summary or "This photo is not clear enough to score visible cleanliness.",
+            "rubric": {},
+            "whats_clean": [],
+            "whats_left": [],
+        }
+
+    holistic = _score(value.get("score"), "score")
+    raw_rubric = _parse_rubric_side(value.get("rubric"), "rubric")
+    rubric = {k: v for k, v in raw_rubric.items() if v is not None}
+    if rubric:
+        rubric_mean = sum(rubric.values()) / len(rubric)
+        final_score = int(round(0.65 * rubric_mean + 0.35 * holistic))
+    else:
+        final_score = holistic
+
+    whats_clean = _clean_text_list(value.get("whats_clean"), limit=4)
+    whats_left = _clean_text_list(value.get("whats_left"), limit=4)
+
+    return {
+        "mode": "single",
+        "scorable": True,
+        "room_type": room_type,
+        "score": final_score,
+        "verdict": _single_verdict(final_score),
+        "confidence": confidence,
+        "summary": summary or "Visible cleanliness was scored from this single photo.",
+        "rubric": rubric,
+        "whats_clean": whats_clean,
+        "whats_left": whats_left,
+    }
+
+
+def score_single_image(image: Any) -> dict[str, Any]:
+    image_url = validate_image_data_url(image, "image")
+    llm = load_llm_api()
+    model = os.environ.get("IS_IT_CLEAN_MODEL", "").strip()
+    client = llm.get_chat_client(model=model) if model else llm.get_chat_client()
+
+    response = client.complete_chat(
+        [
+            llm.ChatMessage(role="system", content=SINGLE_SYSTEM_PROMPT),
+            llm.ChatMessage(
+                role="user",
+                content=[
+                    llm.text_part(SINGLE_USER_PROMPT),
+                    llm.image_url_part(image_url),
+                ],
+            ),
+        ],
+        temperature=0.0,
+    )
+    return validate_single_result(parse_model_json(response))
