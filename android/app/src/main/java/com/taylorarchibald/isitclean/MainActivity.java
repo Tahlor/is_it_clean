@@ -142,7 +142,9 @@ public class MainActivity extends Activity {
                 }
                 filePathCallback = callback;
                 try {
-                    Intent intent = params.createIntent();
+                    Intent intent = params.isCaptureEnabled()
+                            ? new Intent(MainActivity.this, LensCameraActivity.class)
+                            : params.createIntent();
                     startActivityForResult(intent, FILE_CHOOSER_REQUEST);
                     return true;
                 } catch (Exception e) {

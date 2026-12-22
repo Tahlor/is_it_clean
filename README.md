@@ -28,9 +28,9 @@ The cached shell can open offline after a successful visit, but cleanliness scor
 `android/` is a deliberately thin native WebView shell. It does not fork the product UI. It:
 
 - loads the same HTTPS web app;
-- grants only the camera permission needed by `getUserMedia`;
+- grants camera permission for the guided web viewfinder and the optional native **Full camera** capture view;
 - keeps same-host navigation inside the app and sends external navigation to Android;
-- shares cookies with the WebView so the normal web authentication/session model can be used;
+- shares cookies with the WebView for optional account access; room capture and comparison should work without signing in;
 - refuses a non-HTTPS build URL.
 
 Every push to `master` runs `.github/workflows/android-apk.yml` and publishes an installable debug APK artifact named **`is-it-clean-apk`**.
@@ -65,6 +65,10 @@ On iOS, the PWA is the default installable target. There is no separate native i
 6. Tap **← Back to Rooms** to switch between any of today's rooms and revisit completed comparisons anytime.
 
 All rooms and photos stay in local browser storage on your device. No photos are persisted on the server.
+
+### Choosing a lens
+
+Use the lens selector and zoom shortcuts in the guided viewfinder when the browser exposes multiple cameras or zoom ratios. A saved live-camera selection is reused for the matching After shot. The Android **Full camera** button uses native camera hardware via CameraX, including its reported sub-1× ultra-wide zoom when supported. It is a manual capture path: select the same lens and framing for Before and After; the web app still registers and compares the resulting photos. Devices that do not expose ultra-wide to third-party apps cannot be forced to use it.
 
 ## Why two systems?
 
@@ -114,6 +118,9 @@ Open `http://localhost:8894/`. For a production-style process:
 | `IS_IT_CLEAN_INCLUDE_HEATMAP` | `0` | Send heatmap to the vision model as a third image |
 | `IS_IT_CLEAN_MAX_IMAGE_BYTES` | `6291456` | Maximum decoded bytes per uploaded image |
 | `IS_IT_CLEAN_MAX_REQUEST_BYTES` | `25165824` | Flask request-size limit |
+| `IS_IT_CLEAN_MAX_SCORES_PER_HOUR` | `50` | Shared rolling one-hour AI scoring request budget for guests and signed-in users |
+| `IS_IT_CLEAN_MAX_SCORES_PER_DAY` | `200` | Shared rolling 24-hour AI scoring request budget |
+| `IS_IT_CLEAN_RATE_DB` | `instance/score_budget.sqlite3` | Shared SQLite usage counter across server workers (no images or identities) |
 | `PORT` | `8894` | Development / APP.sh port |
 | `BIND` | `127.0.0.1:$PORT` | Gunicorn bind address |
 

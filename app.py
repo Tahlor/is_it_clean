@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
+import time
+from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -12,12 +15,47 @@ from scoring import ScoringError, score_images, score_single_image
 from shared_llm import SharedLLMUnavailable
 
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(
     os.environ.get("IS_IT_CLEAN_MAX_REQUEST_BYTES", str(24 * 1024 * 1024))
 )
+
+
+# Both signed-in and guest requests use a shared paid vision provider. The
+# budget is shared across Gunicorn workers; local captures never consume it.
+def reserve_score_request():
+    if app.testing:
+        return True
+    hour = int(os.environ.get("IS_IT_CLEAN_MAX_SCORES_PER_HOUR", "50"))
+    day = int(os.environ.get("IS_IT_CLEAN_MAX_SCORES_PER_DAY", "200"))
+    if hour <= 0 or day <= 0:
+        return False
+    path = Path(os.environ.get("IS_IT_CLEAN_RATE_DB", str(Path(app.instance_path) / "score_budget.sqlite3")))
+    now = int(time.time())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with sqlite3.connect(path, timeout=5, isolation_level=None) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS score_requests (created INTEGER NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS score_requests_created ON score_requests (created)")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM score_requests WHERE created <= ?", (now - 86400,))
+            past_day = db.execute("SELECT COUNT(*) FROM score_requests").fetchone()[0]
+            past_hour = db.execute("SELECT COUNT(*) FROM score_requests WHERE created > ?", (now - 3600,)).fetchone()[0]
+            if past_day >= day or past_hour >= hour:
+                db.rollback()
+                return False
+            db.execute("INSERT INTO score_requests VALUES (?)", (now,))
+            db.commit()
+            return True
+    except (OSError, sqlite3.Error):
+        logging.exception("Could not reserve shared score budget")
+        return False
+
+
+def score_budget_error():
+    return jsonify(error="The shared AI scoring limit has been reached. Your photos are saved on this device; try scoring again later."), 429
 
 
 @app.after_request
@@ -74,6 +112,8 @@ def api_score():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify(error="Expected a JSON request body."), 400
+    if not reserve_score_request():
+        return score_budget_error()
     try:
         kwargs = {}
         if "include_heatmap" in payload and payload.get("include_heatmap") is not None:
@@ -100,6 +140,8 @@ def api_score_single():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify(error="Expected a JSON request body."), 400
+    if not reserve_score_request():
+        return score_budget_error()
     try:
         result = score_single_image(payload.get("image"))
     except ScoringError as exc:

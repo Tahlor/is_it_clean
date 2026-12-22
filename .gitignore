@@ -10,3 +10,6 @@ android/local.properties
 android/**/build/
 artifacts/
 *.apk
+
+# Shared scoring usage counters (no photos or accounts)
+instance/

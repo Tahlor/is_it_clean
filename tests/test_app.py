@@ -17,6 +17,9 @@ def test_index_serves_camera_app():
     assert response.status_code == 200
     assert b"Is It Clean?" in response.data
     assert b"Start camera" in response.data
+    assert b\'id="lensSelect"\' in response.data
+    assert b\'id="zoomPresets"\' in response.data
+    assert b\'id="fullCameraBtn"\' in response.data
     assert b"manifest.webmanifest" in response.data
     assert b"installApp" in response.data
 
@@ -94,3 +97,15 @@ def test_score_single_endpoint(monkeypatch):
     response = client().post("/api/score-single", json={"image": "data:image/jpeg;base64,abc"})
     assert response.status_code == 200
     assert response.get_json() == expected
+
+
+def test_shared_score_budget_is_persistent(tmp_path, monkeypatch):
+    monkeypatch.setenv("IS_IT_CLEAN_RATE_DB", str(tmp_path / "budget.db"))
+    monkeypatch.setenv("IS_IT_CLEAN_MAX_SCORES_PER_HOUR", "2")
+    monkeypatch.setenv("IS_IT_CLEAN_MAX_SCORES_PER_DAY", "5")
+    monkeypatch.setitem(app_module.app.config, "TESTING", False)
+    assert app_module.reserve_score_request()
+    assert app_module.reserve_score_request()
+    assert not app_module.reserve_score_request()
+    response = app_module.app.test_client().post("/api/score-single", json={"image": "dummy"})
+    assert response.status_code == 429

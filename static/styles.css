@@ -488,7 +488,7 @@ h3 { letter-spacing: -0.02em; margin-bottom: 0; font-size: 1.08rem; }
   user-select: none; -webkit-user-select: none;
 }
 .camera-stage { position: absolute; inset: 0; width: 100%; height: 100%; background: #080a08; }
-.camera-stage video, .camera-stage .hud-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.camera-stage video, .camera-stage .hud-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .hud-layer { pointer-events: none; }
 .camera-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 12; }
 .camera-flash.flash { animation: flash 0.18s ease-out; }
@@ -629,3 +629,10 @@ h3 { letter-spacing: -0.02em; margin-bottom: 0; font-size: 1.08rem; }
   .shot-thumb { width: 88px; height: 80px; }
   .metrics-grid { grid-template-columns: 1fr; }
 }
+
+/* Show the full captured field of view, not a cropped portrait preview. */
+.lens-controls, .zoom-presets { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.lens-controls select { max-width: min(100%, 240px); text-overflow: ellipsis; }
+.lens-controls select option { color: #111; background: #fff; }
+.lens-controls button, .lens-controls select { min-height: 40px; }
+.shutter:disabled { opacity: .5; }

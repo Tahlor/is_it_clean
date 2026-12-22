@@ -114,6 +114,10 @@
     alignmentBadge: $("alignmentBadge"),
     autoSnapToggle: $("autoSnapToggle"),
     flipCameraBtn: $("flipCameraBtn"),
+    lensSelect: $("lensSelect"),
+    zoomPresets: $("zoomPresets"),
+    lensStatus: $("lensStatus"),
+    fullCameraBtn: $("fullCameraBtn"),
     afterControls: $("afterControls"),
     guidanceText: $("guidanceText"),
     alignmentScore: $("alignmentScore"),
@@ -169,6 +173,9 @@
 
     stream: null,
     facingMode: "environment",
+    cameraGeneration: 0,
+    cameraChanging: false,
+    cameraPreference: null,
     phase: "scene", // scene | camera-before | camera-after | result | error
 
     beforeCanvas: null,
@@ -968,16 +975,24 @@
 
   /* -------------------- Camera Stream -------------------- */
 
-  async function openCameraStream() {
+  async function openCameraStream(preference = state.cameraPreference, strictDevice = false) {
     stopStream();
+    const generation = state.cameraGeneration;
+    state.cameraChanging = true;
+    els.shutterBtn.disabled = true;
+    els.lensStatus.textContent = "Opening camera…";
+    show(els.lensSelect, false);
+    show(els.zoomPresets, false);
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
       throw new Error("This browser does not expose camera access on this page (HTTPS required).");
     }
-    const attempts = [
-      { audio: false, video: { facingMode: { ideal: state.facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+    const resolution = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const attempts = preference?.deviceId ? [{ audio: false, video: { deviceId: { exact: preference.deviceId }, ...resolution } }] : [];
+    if (!strictDevice) attempts.push(
+      { audio: false, video: { facingMode: { ideal: state.facingMode }, ...resolution } },
       { audio: false, video: { facingMode: state.facingMode } },
       { audio: false, video: true },
-    ];
+    );
     let stream = null, lastErr = null;
     for (const constraints of attempts) {
       try {
@@ -990,6 +1005,10 @@
     }
     if (!stream) throw lastErr || new Error("Could not acquire a camera stream.");
 
+    if (generation !== state.cameraGeneration) {
+      stream.getTracks().forEach(track => track.stop());
+      return false;
+    }
     state.stream = stream;
     els.camera.srcObject = stream;
     els.camera.setAttribute("playsinline", "true");
@@ -1010,9 +1029,24 @@
       setTimeout(done, 3000);
     });
     try { await els.camera.play(); } catch (_) { /* muted autoplay fallback */ }
+    if (generation !== state.cameraGeneration) return false;
+    const track = stream.getVideoTracks()[0];
+    if (Number.isFinite(preference?.zoom)) {
+      await applyTrackZoom(track, preference.zoom).catch(() => {});
+    }
+    if (generation !== state.cameraGeneration) return false;
+    rememberCamera();
+    await refreshLensControls();
+    if (generation !== state.cameraGeneration) return false;
+    state.cameraChanging = false;
+    els.shutterBtn.disabled = false;
+    return true;
   }
 
   function stopStream() {
+    state.cameraGeneration++;
+    state.cameraChanging = false;
+    els.shutterBtn.disabled = true;
     stopAlignmentLoop();
     stopHudRenderLoop();
     if (state.stream) {
@@ -1020,6 +1054,115 @@
       state.stream = null;
     }
     els.camera.srcObject = null;
+  }
+
+  function currentCamera() {
+    const settings = state.stream?.getVideoTracks()[0]?.getSettings() || {};
+    return { deviceId: settings.deviceId || state.cameraPreference?.deviceId || null, zoom: Number.isFinite(settings.zoom) ? settings.zoom : null, facingMode: settings.facingMode || state.facingMode };
+  }
+
+  function rememberCamera() {
+    state.cameraPreference = currentCamera();
+    state.facingMode = state.cameraPreference.facingMode;
+    try { localStorage.setItem("is_it_clean_camera", JSON.stringify(state.cameraPreference)); } catch (_) {}
+  }
+
+  function readCameraPreference() {
+    try { return JSON.parse(localStorage.getItem("is_it_clean_camera") || "null"); } catch (_) { return null; }
+  }
+
+  function zoomRange(track) {
+    const range = track?.getCapabilities?.()?.zoom;
+    return range && Number.isFinite(range.min) && Number.isFinite(range.max) && range.max > range.min ? range : null;
+  }
+
+  async function applyTrackZoom(track, requested) {
+    const range = zoomRange(track);
+    if (!range) return;
+    const clamped = Math.min(range.max, Math.max(range.min, requested));
+    const step = range.step || 0.01;
+    const zoom = Math.min(range.max, Math.max(range.min, range.min + Math.round((clamped - range.min) / step) * step));
+    await track.applyConstraints({ advanced: [{ zoom }] });
+  }
+
+  async function refreshLensControls() {
+    const track = state.stream?.getVideoTracks()[0];
+    if (!track) return;
+    const settings = track.getSettings();
+    let cameras = [];
+    try { cameras = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput" && device.deviceId); } catch (_) {}
+    if (track !== state.stream?.getVideoTracks()[0]) return;
+    els.lensSelect.replaceChildren();
+    if (!cameras.some(device => device.deviceId === settings.deviceId) && settings.deviceId) {
+      cameras.unshift({ deviceId: settings.deviceId, label: track.label });
+    }
+    cameras.forEach((device, i) => {
+      const option = document.createElement("option");
+      option.value = device.deviceId;
+      option.textContent = device.label || `Camera ${i + 1}`;
+      els.lensSelect.append(option);
+    });
+    if (settings.deviceId) els.lensSelect.value = settings.deviceId;
+    show(els.lensSelect, cameras.length > 1);
+    els.zoomPresets.replaceChildren();
+    const range = zoomRange(track);
+    if (range) {
+      const ratios = [...new Set([range.min, 1, 2, 3, 5].filter(ratio => ratio >= range.min && ratio <= range.max).map(ratio => +ratio.toFixed(2)))];
+      ratios.forEach(ratio => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "hud-pill-btn";
+        btn.textContent = `${ratio}×`;
+        btn.setAttribute("aria-label", ratio < 1 ? `Ultra-wide ${ratio} times` : `${ratio} times zoom`);
+        btn.setAttribute("aria-pressed", String(Math.abs((settings.zoom || 1) - ratio) < 0.04));
+        btn.addEventListener("click", () => changeZoom(ratio));
+        els.zoomPresets.append(btn);
+      });
+    }
+    show(els.zoomPresets, els.zoomPresets.childElementCount > 0);
+    // Never advertise a digital zoom-out as an optical ultra-wide lens.
+    els.lensStatus.textContent = range?.min < 1 ? "Camera supports ultra-wide zoom." :
+      "For more lenses, use Full camera.";
+  }
+
+  async function changeZoom(ratio) {
+    const track = state.stream?.getVideoTracks()[0];
+    if (!track || state.cameraChanging) return;
+    state.cameraChanging = true;
+    els.shutterBtn.disabled = true;
+    stopAlignmentLoop();
+    try {
+      await applyTrackZoom(track, ratio);
+      if (track !== state.stream?.getVideoTracks()[0]) return;
+      rememberCamera();
+      await refreshLensControls();
+    } catch (_) {
+      els.lensStatus.textContent = "This zoom isn't available. Try Full camera.";
+    } finally {
+      if (track === state.stream?.getVideoTracks()[0]) {
+        state.cameraChanging = false;
+        els.shutterBtn.disabled = false;
+        if (state.phase === "camera-after" && state.beforeFeatures) startAlignmentLoop();
+      }
+    }
+  }
+
+  async function switchCamera(preference, facingMode = state.facingMode) {
+    if (state.cameraChanging) return;
+    const previous = state.stream ? currentCamera() : state.cameraPreference || { facingMode: state.facingMode };
+    state.facingMode = facingMode;
+    state.lastAlignment = null;
+    if (state.phase === "camera-after") updateAlignmentUi(null);
+    try {
+      if (!await openCameraStream(preference, Boolean(preference?.deviceId))) return;
+    } catch (_) {
+      state.facingMode = previous.facingMode;
+      try { if (!await openCameraStream(previous)) return; }
+      catch (err) { showError(formatCameraError(err)); return; }
+      els.lensStatus.textContent = "That lens could not open. Try Full camera.";
+    }
+    startHudRenderLoop();
+    if (state.phase === "camera-after" && state.beforeFeatures) startAlignmentLoop();
   }
 
   function formatCameraError(err) {
@@ -1165,7 +1308,7 @@
   function startAlignmentLoop() {
     stopAlignmentLoop();
     const tick = async () => {
-      if (state.phase !== "camera-after" || state.alignmentBusy) return;
+      if (state.phase !== "camera-after" || state.alignmentBusy || state.cameraChanging || !state.stream) return;
       state.alignmentBusy = true;
       try {
         if (!state.cv || !state.beforeFeatures) { updateAlignmentUi(null); return; }
@@ -1474,7 +1617,9 @@
 
     enableOrientationSensorNonBlocking();
     try {
-      await openCameraStream();
+      const preferred = readCameraPreference();
+      state.facingMode = preferred?.facingMode || "environment";
+      if (!await openCameraStream(preferred)) return;
       startHudRenderLoop();
       waitForOpenCv();
     } catch (err) {
@@ -1502,8 +1647,10 @@
 
     enableOrientationSensorNonBlocking();
     try {
-      const streamPromise = openCameraStream();
+      const preferred = refCap.camera || readCameraPreference();
+      state.facingMode = preferred?.facingMode || "environment";
       const img = await loadImageFromUrl(refCap.dataUrl);
+      if (state.phase !== "camera-after" || state.cameraTargetShotId !== shotId) return;
       state.beforeCanvas = canvasFromImage(img, CAPTURE_MAX);
       state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
       state.beforeOrientation = refCap.orientation || shot.orientation || null;
@@ -1513,7 +1660,7 @@
       els.beforeThumbImg.src = canvasDataUrl(scaledCanvas(state.beforeCanvas, 160), 0.7);
       setOverlayMode(state.overlayMode);
 
-      await streamPromise;
+      if (!await openCameraStream(preferred)) return;
       startHudRenderLoop();
 
       waitForOpenCv().then((ready) => {
@@ -1530,15 +1677,17 @@
   }
 
   async function captureBeforeFromCamera() {
+    if (state.cameraChanging || !state.stream || !els.camera.videoWidth) return;
     flash();
     haptic(25);
     const canvas = canvasFromVideo(CAPTURE_MAX);
     const orientation = state.liveOrientation ? { ...state.liveOrientation } : null;
+    const camera = currentCamera();
     stopStream();
-    await addBeforeShotToActiveScene(canvas, orientation);
+    await addBeforeShotToActiveScene(canvas, orientation, camera);
   }
 
-  async function addBeforeShotToActiveScene(canvas, orientation = null) {
+  async function addBeforeShotToActiveScene(canvas, orientation = null, camera = null) {
     const scene = getActiveScene();
     if (!scene) return;
     const existing = getShotsForScene(scene.id);
@@ -1557,7 +1706,7 @@
       warpValid: false,
       orientation,
       captures: [
-        { id: uid("cap"), dataUrl: url, alignedDataUrl: url, warpValid: false, orientation, takenAt: now },
+        { id: uid("cap"), dataUrl: url, alignedDataUrl: url, warpValid: false, orientation, camera, takenAt: now },
       ],
       cvMetrics: null,
       aiResult: null,
@@ -1568,6 +1717,7 @@
   }
 
   async function captureAfterFromCamera() {
+    if (state.cameraChanging || !state.stream || !els.camera.videoWidth) return;
     flash();
     haptic(35);
     stopAlignmentLoop();
@@ -2228,10 +2378,19 @@
     els.autoSnapToggle.textContent = state.autoSnap ? "Auto" : "Manual";
     if (!state.autoSnap) { state.steadyTicks = 0; setShutterProgress(0); }
   });
-  els.flipCameraBtn.addEventListener("click", async () => {
-    state.facingMode = state.facingMode === "environment" ? "user" : "environment";
-    try { await openCameraStream(); }
-    catch (_) { state.facingMode = state.facingMode === "environment" ? "user" : "environment"; }
+  els.flipCameraBtn.addEventListener("click", () => {
+    switchCamera(null, state.facingMode === "environment" ? "user" : "environment");
+  });
+  els.lensSelect.addEventListener("change", () => switchCamera({ deviceId: els.lensSelect.value }));
+  function openFullCamera() {
+    state.singleFileTarget = { mode: state.cameraTargetMode, shotId: state.cameraTargetShotId };
+    stopStream();
+    els.nativeCameraInput.value = "";
+    els.nativeCameraInput.click();
+  }
+  els.fullCameraBtn.addEventListener("click", openFullCamera);
+  els.nativeCameraInput.addEventListener("cancel", () => {
+    if (state.phase === "camera-before" || state.phase === "camera-after") switchCamera(state.cameraPreference);
   });
   els.shutterBtn.addEventListener("click", () => {
     if (state.phase === "camera-before") captureBeforeFromCamera();
@@ -2250,8 +2409,12 @@
     if (!file) return;
     const canvas = await loadCanvasFromFile(file, CAPTURE_MAX);
     const target = state.singleFileTarget || { mode: "new-before", shotId: null };
+    state.singleFileTarget = null;
     stopStream();
     if (target.mode === "after" && target.shotId) {
+      const shot = ensureShotCaptures(getShot(target.shotId));
+      if (!shot?.captures?.[0]?.dataUrl) return;
+      state.beforeCanvas = canvasFromImage(await loadImageFromUrl(shot.captures[0].dataUrl), CAPTURE_MAX);
       await waitForOpenCv(2500);
       await finalizeShotComparison(target.shotId, canvas);
     } else {
@@ -2259,7 +2422,11 @@
     }
   }
   els.singleFileInput.addEventListener("change", (e) => handlePickedSinglePhoto(e.target.files?.[0]));
-  els.nativeCameraInput.addEventListener("change", (e) => handlePickedSinglePhoto(e.target.files?.[0]));
+  els.nativeCameraInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handlePickedSinglePhoto(file).catch(err => showError(err.message || "Could not load photo."));
+    else if (state.phase === "camera-before" || state.phase === "camera-after") switchCamera(state.cameraPreference);
+  });
 
   document.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => setOverlayMode(btn.dataset.overlay));
@@ -2322,11 +2489,7 @@
     if (state.studioIsSingle) requestSingleAiScore(state.activeShotId);
     else requestAiScore(state.activeShotId);
   });
-  els.errorNativeCam.addEventListener("click", () => {
-    state.singleFileTarget = { mode: state.cameraTargetMode, shotId: state.cameraTargetShotId };
-    els.nativeCameraInput.value = "";
-    els.nativeCameraInput.click();
-  });
+  els.errorNativeCam.addEventListener("click", openFullCamera);
   els.errorPickFiles.addEventListener("click", openFileModal);
   els.errorBack.addEventListener("click", () => setScreen("scene"));
 
