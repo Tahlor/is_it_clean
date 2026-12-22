@@ -3,6 +3,21 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // A service worker or WebView may briefly retain the old HTML during a rollout.
+  // Restore missing camera controls before wiring any events so an old shell cannot
+  // prevent the live camera from starting with a null-element TypeError.
+  function ensureLensControls() {
+    const shutterRow = document.querySelector("#cameraSection .shutter-row");
+    if (!shutterRow) return;
+    const controls = [];
+    if (!$("lensSelect")) controls.push('<select id="lensSelect" class="hud-pill-btn hidden" aria-label="Camera lens"></select>');
+    if (!$("zoomPresets")) controls.push('<div id="zoomPresets" class="zoom-presets hidden" role="group" aria-label="Camera zoom"></div>');
+    if (!$("fullCameraBtn")) controls.push('<button id="fullCameraBtn" class="hud-pill-btn" type="button" title="Open the device camera with more lens controls">Full camera</button>');
+    if (controls.length) shutterRow.insertAdjacentHTML("beforebegin", `<div class="lens-controls">${controls.join("")}</div>`);
+    if (!$("lensStatus")) shutterRow.insertAdjacentHTML("beforebegin", '<p id="lensStatus" class="hud-hint" role="status"></p>');
+  }
+  ensureLensControls();
+
   const els = {
     drawerBackdrop: $("drawerBackdrop"),
     appLayout: $("appLayout"),
@@ -980,7 +995,7 @@
     const generation = state.cameraGeneration;
     state.cameraChanging = true;
     els.shutterBtn.disabled = true;
-    els.lensStatus.textContent = "Opening camera…";
+    if (els.lensStatus) els.lensStatus.textContent = "Opening camera…";
     show(els.lensSelect, false);
     show(els.zoomPresets, false);
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
@@ -1086,6 +1101,7 @@
   }
 
   async function refreshLensControls() {
+    if (!els.lensSelect || !els.zoomPresets || !els.lensStatus) return;
     const track = state.stream?.getVideoTracks()[0];
     if (!track) return;
     const settings = track.getSettings();
@@ -1121,7 +1137,7 @@
     }
     show(els.zoomPresets, els.zoomPresets.childElementCount > 0);
     // Never advertise a digital zoom-out as an optical ultra-wide lens.
-    els.lensStatus.textContent = range?.min < 1 ? "Camera supports ultra-wide zoom." :
+    if (els.lensStatus) els.lensStatus.textContent = range?.min < 1 ? "Camera supports ultra-wide zoom." :
       "For more lenses, use Full camera.";
   }
 
@@ -1137,7 +1153,7 @@
       rememberCamera();
       await refreshLensControls();
     } catch (_) {
-      els.lensStatus.textContent = "This zoom isn't available. Try Full camera.";
+      if (els.lensStatus) els.lensStatus.textContent = "This zoom isn't available. Try Full camera.";
     } finally {
       if (track === state.stream?.getVideoTracks()[0]) {
         state.cameraChanging = false;
@@ -1159,7 +1175,7 @@
       state.facingMode = previous.facingMode;
       try { if (!await openCameraStream(previous)) return; }
       catch (err) { showError(formatCameraError(err)); return; }
-      els.lensStatus.textContent = "That lens could not open. Try Full camera.";
+      if (els.lensStatus) els.lensStatus.textContent = "That lens could not open. Try Full camera.";
     }
     startHudRenderLoop();
     if (state.phase === "camera-after" && state.beforeFeatures) startAlignmentLoop();
@@ -2381,14 +2397,14 @@
   els.flipCameraBtn.addEventListener("click", () => {
     switchCamera(null, state.facingMode === "environment" ? "user" : "environment");
   });
-  els.lensSelect.addEventListener("change", () => switchCamera({ deviceId: els.lensSelect.value }));
+  els.lensSelect?.addEventListener("change", () => switchCamera({ deviceId: els.lensSelect.value }));
   function openFullCamera() {
     state.singleFileTarget = { mode: state.cameraTargetMode, shotId: state.cameraTargetShotId };
     stopStream();
     els.nativeCameraInput.value = "";
     els.nativeCameraInput.click();
   }
-  els.fullCameraBtn.addEventListener("click", openFullCamera);
+  els.fullCameraBtn?.addEventListener("click", openFullCamera);
   els.nativeCameraInput.addEventListener("cancel", () => {
     if (state.phase === "camera-before" || state.phase === "camera-after") switchCamera(state.cameraPreference);
   });

@@ -1,12 +1,12 @@
 "use strict";
 
-const CACHE_NAME = "is-it-clean-shell-v8";
+const CACHE_NAME = "is-it-clean-shell-v9";
 const SHELL = [
   "./",
   "manifest.webmanifest",
-  "static/styles.css?v=2.4.0",
-  "static/app.js?v=2.4.0",
-  "static/pwa.js?v=2.4.0",
+  "static/styles.css?v=2.4.1",
+  "static/app.js?v=2.4.1",
+  "static/pwa.js?v=2.4.1",
   "static/icons/app-icon-192.png",
   "static/icons/app-icon-512.png",
   "static/icons/apple-touch-icon.png"
