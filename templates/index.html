@@ -12,9 +12,9 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="static/icons/app-icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="static/styles.css?v={{ app_version | default('2.5.1') }}">
+  <link rel="stylesheet" href="static/styles.css?v={{ app_version | default('2.6.0') }}">
 </head>
-<body data-app-version="{{ app_version | default('2.5.1') }}">
+<body data-app-version="{{ app_version | default('2.6.0') }}">
   <!-- MOBILE DRAWER BACKDROP -->
   <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
 
@@ -25,7 +25,7 @@
         <div class="brand-row">
           <span class="brand-dot" aria-hidden="true"></span>
           <span class="brand-name">Is It Clean?</span>
-          <span id="versionBadge" class="version-pill">v{{ app_version | default('2.5.1') }}</span>
+          <span id="versionBadge" class="version-pill">v{{ app_version | default('2.6.0') }}</span>
         </div>
         <button id="closeDrawerBtn" class="icon-button mobile-only" type="button" aria-label="Close scenes">✕</button>
       </div>
@@ -54,7 +54,7 @@
           <span class="caret" aria-hidden="true">▾</span>
         </button>
         <div class="mobile-topbar-right">
-          <span id="mobileVersionBadge" class="version-pill">v{{ app_version | default('2.5.1') }}</span>
+          <span id="mobileVersionBadge" class="version-pill">v{{ app_version | default('2.6.0') }}</span>
           <button id="backToSceneTop" class="secondary small-btn hidden" type="button">← Back</button>
         </div>
       </header>
@@ -83,7 +83,7 @@
               <span id="startCameraLabel">Take Before photo</span>
             </button>
             <button id="importBeforeBtn" class="secondary big" type="button">Import photo</button>
-            <button id="guidedBeforeBtn" class="secondary big" type="button">Guided camera</button>
+            <button id="guidedBeforeBtn" class="secondary big" type="button">Phone camera</button>
             <button id="openPickerBtn" class="secondary big" type="button">Compare 2 photos</button>
           </div>
         </div>
@@ -125,7 +125,7 @@
           <button id="backToSceneBtn" class="secondary small-btn" type="button">← Back to <span id="backSceneName">Scene</span></button>
           <div class="studio-nav-right">
             <button id="addNextCaptureBtn" class="primary small-btn" type="button">＋ Add next shot</button>
-            <button id="guidedAfterBtn" class="secondary small-btn" type="button">Guided camera</button>
+            <button id="guidedAfterBtn" class="secondary small-btn" type="button">Phone camera</button>
             <button id="retakeAfterTop" class="secondary small-btn" type="button">Retake latest</button>
           </div>
         </div>
@@ -435,7 +435,7 @@
   <canvas id="workCanvas" class="hidden-canvas"></canvas>
 
   <script async src="https://docs.opencv.org/4.10.0/opencv.js" id="opencvScript"></script>
-  <script defer src="static/app.js?v={{ app_version | default('2.5.1') }}"></script>
-  <script defer src="static/pwa.js?v={{ app_version | default('2.5.1') }}" data-sw-url="service-worker.js"></script>
+  <script defer src="static/app.js?v={{ app_version | default('2.6.0') }}"></script>
+  <script defer src="static/pwa.js?v={{ app_version | default('2.6.0') }}" data-sw-url="service-worker.js"></script>
 </body>
 </html>

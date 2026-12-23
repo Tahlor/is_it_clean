@@ -68,7 +68,7 @@ test("system camera is the default before, after and retake path", () => {
   assert.equal(JSON.stringify(calls[3]), JSON.stringify(["camera", {mode:"after", shotId:"shot", appendMode:false}, ""]));
   api.openFullCamera();
   assert.equal(state.singleFileTarget.appendMode, false);
-  assert.match(source, /els\.startCamera\.addEventListener\("click", \(\) => openSystemCamera\("new-before"\)\)/);
+  assert.match(source, /els\.startCamera\.addEventListener\("click", \(\) => openGuidedCapture\("new-before"\)\)/);
 });
 
 test("gallery import targets the selected shot without starting camera; invalid targets do nothing", () => {
@@ -87,7 +87,7 @@ test("native capture requests full resolution from the system camera and handles
   assert.match(java, /resultCode == RESULT_OK && cameraOutputUri != null/);
   assert.match(java, /cameraOutputFile\.length\(\) > 0/);
   assert.match(java, /captured \? new Uri\[\]\{cameraOutputUri\} : null/);
-  assert.doesNotMatch(java, /LensCameraActivity/);
+  assert.match(java, /GUIDED_CAPTURE_REQUEST/);
 });
 
 const lensCode = source.slice(source.indexOf("  /* -------------------- Photo lens metadata"), source.indexOf("  /* -------------------- End photo lens metadata"));
@@ -124,9 +124,21 @@ test("detects different lenses and zoom; missing metadata is not a verified matc
   assert.equal(lensApi.parsePhotoLens(new ArrayBuffer(2)),null);
   assert.equal(lensApi.parsePhotoLens(jpegExif(2.25,13).slice(0,30)),null);
 });
-test("After and retake buttons show a Before reference before launching the system camera", () => {
-  assert.match(source,/afterBtn\.addEventListener\("click", \(e\) => \{ e\.stopPropagation\(\); showAfterReference/);
-  assert.match(source,/showAfterReference\(state\.activeShotId, false\)/);
+test("After and retake default to live guided capture and alternate system camera shows the reference", () => {
+  assert.match(source,/afterBtn\.addEventListener\("click", \(e\) => \{ e\.stopPropagation\(\); openGuidedCapture/);
+  assert.match(source,/openGuidedCapture\("after", state\.activeShotId, false\)/);
   assert.match(source,/title:"Match your Before photo", image:ref\.dataUrl/);
   assert.match(source,/result\.status === "different"/);
+});
+
+test("guided native path restores camera key and zoom; native activity pins both use cases and uses shared viewport", () => {
+  const java = fs.readFileSync(path.join(__dirname, "../android/app/src/main/java/com/taylorarchibald/isitclean/LensCameraActivity.java"), "utf8");
+  assert.match(source, /key: ref\?\.nativeCamera\?\.key/);
+  assert.match(source, /zoom: ref\?\.nativeCamera\?\.zoom/);
+  assert.match(source, /openPhotoInput\(els\.nativeCameraInput, mode, shotId, appendMode, true\)/);
+  assert.equal((java.match(/setPhysicalCameraId\(lens\.physicalId\)/g) || []).length, 2);
+  assert.match(java, /setViewPort\(vp\)/);
+  assert.match(java, /ghost\.setImageBitmap\(reference\)/);
+  assert.match(java, /locked=after && !savedKey\.isEmpty\(\)/);
+  assert.match(java, /info\.put\("zoom",zoom\)/);
 });

@@ -11,6 +11,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Base64;
 import android.provider.MediaStore;
 import android.view.View;
 import android.view.WindowInsets;
@@ -45,12 +46,18 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1002;
     private static final int SYSTEM_CAPTURE_PERMISSION_REQUEST = 1003;
     private static final int SYSTEM_CAPTURE_REQUEST = 1004;
+    private static final int GUIDED_CAPTURE_REQUEST = 1005;
 
     private WebView webView;
     private PermissionRequest pendingWebPermission;
     private ValueCallback<Uri[]> filePathCallback;
     private Uri cameraOutputUri;
     private File cameraOutputFile;
+    private File guidedReferenceFile;
+    private String stagedGuidedRequest;
+    private String stagedGuidedReference;
+    private long stagedGuidedAt;
+    private String guidedCaptureResult;
 
     private int insetTopPx = 0;
     private int insetRightPx = 0;
@@ -146,6 +153,9 @@ public class MainActivity extends Activity {
                 finishFileChooser(null);
                 clearCaptureOutput(false);
                 filePathCallback = callback;
+                synchronized (MainActivity.this) { guidedCaptureResult = null; }
+                if (params.isCaptureEnabled() && launchPreparedGuided(view)) return true;
+                clearPreparedGuided();
                 if (params.isCaptureEnabled()) {
                     // Android's installed camera, not a third-party camera view.
                     if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -200,6 +210,31 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public int getVersionCode() {
             return BuildConfig.VERSION_CODE;
+        }
+
+        // Staged only for the immediately following capture input gesture.
+        @JavascriptInterface
+        public boolean prepareGuidedCapture(String requestJson, String referenceDataUrl) {
+            if (requestJson == null || requestJson.length() > 4000 || referenceDataUrl == null
+                    || referenceDataUrl.length() > 4000000) return false;
+            synchronized (MainActivity.this) {
+                stagedGuidedRequest = requestJson;
+                stagedGuidedReference = referenceDataUrl;
+                stagedGuidedAt = System.currentTimeMillis();
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void clearGuidedCapture() { clearPreparedGuided(); }
+
+        @JavascriptInterface
+        public String consumeGuidedCaptureInfo() {
+            synchronized (MainActivity.this) {
+                String value = guidedCaptureResult;
+                guidedCaptureResult = null;
+                return value == null ? "" : value;
+            }
         }
 
         @JavascriptInterface
@@ -384,6 +419,55 @@ public class MainActivity extends Activity {
         cameraOutputFile = null;
     }
 
+    private synchronized void clearPreparedGuided() {
+        stagedGuidedRequest = null;
+        stagedGuidedReference = null;
+        stagedGuidedAt = 0;
+    }
+
+    private boolean launchPreparedGuided(WebView view) {
+        final String request, reference;
+        synchronized (this) {
+            if (stagedGuidedRequest == null || System.currentTimeMillis() - stagedGuidedAt > 15000) {
+                clearPreparedGuided();
+                return false;
+            }
+            request = stagedGuidedRequest;
+            reference = stagedGuidedReference;
+            clearPreparedGuided();
+        }
+        Uri current = Uri.parse(view.getUrl() == null ? "" : view.getUrl());
+        Uri home = Uri.parse(BuildConfig.WEB_APP_URL);
+        if (!"https".equals(current.getScheme()) || !home.getHost().equals(current.getHost())
+                || current.getPath() == null || !current.getPath().startsWith(home.getPath())) return false;
+        try {
+            JSONObject settings = new JSONObject(request);
+            Intent intent = new Intent(this, LensCameraActivity.class);
+            intent.putExtra("settings", settings.toString());
+            if (!reference.isEmpty()) {
+                if (!reference.startsWith("data:image/jpeg;base64,")) throw new IllegalArgumentException("Invalid reference");
+                File dir = new File(getCacheDir(), "camera");
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("Camera cache unavailable");
+                guidedReferenceFile = File.createTempFile("guided-reference-", ".jpg", dir);
+                try (FileOutputStream out = new FileOutputStream(guidedReferenceFile)) {
+                    out.write(Base64.decode(reference.substring(reference.indexOf(',') + 1), Base64.DEFAULT));
+                }
+                intent.putExtra("referencePath", guidedReferenceFile.getAbsolutePath());
+            }
+            startActivityForResult(intent, GUIDED_CAPTURE_REQUEST);
+        } catch (Exception e) {
+            clearGuidedReference();
+            finishFileChooser(null);
+            Toast.makeText(this, "Could not open guided camera. Try the phone camera.", Toast.LENGTH_LONG).show();
+        }
+        return true;
+    }
+
+    private void clearGuidedReference() {
+        if (guidedReferenceFile != null) guidedReferenceFile.delete();
+        guidedReferenceFile = null;
+    }
+
     private void launchSystemCamera() {
         if (filePathCallback == null) return;
         try {
@@ -414,7 +498,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == SYSTEM_CAPTURE_REQUEST) {
+        if (requestCode == GUIDED_CAPTURE_REQUEST) {
+            clearGuidedReference();
+            boolean captured = resultCode == RESULT_OK && data != null && data.getData() != null;
+            synchronized (this) {
+                guidedCaptureResult = captured ? data.getStringExtra("guidedCameraInfo") : null;
+            }
+            finishFileChooser(captured ? new Uri[]{data.getData()} : null);
+        } else if (requestCode == SYSTEM_CAPTURE_REQUEST) {
             boolean captured = resultCode == RESULT_OK && cameraOutputUri != null
                     && cameraOutputFile != null && cameraOutputFile.length() > 0;
             Uri[] results = captured ? new Uri[]{cameraOutputUri} : null;
@@ -465,6 +556,8 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         finishFileChooser(null);
         clearCaptureOutput(false);
+        clearGuidedReference();
+        clearPreparedGuided();
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();

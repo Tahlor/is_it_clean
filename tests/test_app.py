@@ -17,7 +17,7 @@ def test_index_serves_camera_app():
     assert response.status_code == 200
     assert b"Is It Clean?" in response.data
     assert b"Take Before photo" in response.data
-    assert b"Guided camera" in response.data
+    assert b"Phone camera" in response.data
     assert b"Import photo" in response.data
     assert b'id="lensSelect"' in response.data
     assert b'id="zoomPresets"' in response.data
