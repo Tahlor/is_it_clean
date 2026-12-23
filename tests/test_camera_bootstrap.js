@@ -89,3 +89,44 @@ test("native capture requests full resolution from the system camera and handles
   assert.match(java, /captured \? new Uri\[\]\{cameraOutputUri\} : null/);
   assert.doesNotMatch(java, /LensCameraActivity/);
 });
+
+const lensCode = source.slice(source.indexOf("  /* -------------------- Photo lens metadata"), source.indexOf("  /* -------------------- End photo lens metadata"));
+const lensApi = vm.runInNewContext(lensCode + "\n({parsePhotoLens, photoLensLabel, comparePhotoLenses})");
+function jpegExif(focal, equivalent, littleEndian = true) {
+  const b = Buffer.alloc(128);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  v.setUint16(0, 0xffd8); v.setUint16(2, 0xffe1); v.setUint16(4, 122);
+  b.write("Exif\0\0", 6);
+  const base = 12, u16=(p,x)=>v.setUint16(base+p,x,littleEndian), u32=(p,x)=>v.setUint32(base+p,x,littleEndian);
+  v.setUint16(base,littleEndian ? 0x4949 : 0x4d4d); u16(2,42); u32(4,8);
+  u16(8,2); u16(10,0x0110); u16(12,2); u32(14,6); u32(18,38);
+  u16(22,0x8769); u16(24,4); u32(26,1); u32(30,44); b.write("Pixel\0",base+38);
+  u16(44,2); u16(46,0x920a); u16(48,5); u32(50,1); u32(54,80);
+  u16(58,0xa405); u16(60,3); u32(62,1); u16(66,equivalent); u32(80,Math.round(focal*100)); u32(84,100);
+  v.setUint16(126,0xffd9);
+  return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);
+}
+test("reads physical and equivalent focal length before canvas strips EXIF, both byte orders", () => {
+  for (const le of [true,false]) {
+    const lens = lensApi.parsePhotoLens(jpegExif(2.25,13,le));
+    assert.equal(lens.focalMm,2.25); assert.equal(lens.equivalentMm,13); assert.equal(lens.model,"Pixel");
+    assert.match(lensApi.photoLensLabel(lens),/Ultra-wide/);
+  }
+});
+test("detects different lenses and zoom; missing metadata is not a verified match", () => {
+  const wide=lensApi.parsePhotoLens(jpegExif(2.25,13));
+  const main=lensApi.parsePhotoLens(jpegExif(6.9,24));
+  const zoom={...wide,equivalentMm:26};
+  assert.equal(lensApi.comparePhotoLenses(wide,wide).status,"match");
+  assert.equal(lensApi.comparePhotoLenses(wide,main).status,"different");
+  assert.equal(lensApi.comparePhotoLenses(wide,zoom).status,"different");
+  assert.equal(lensApi.comparePhotoLenses(wide,null).status,"unknown");
+  assert.equal(lensApi.parsePhotoLens(new ArrayBuffer(2)),null);
+  assert.equal(lensApi.parsePhotoLens(jpegExif(2.25,13).slice(0,30)),null);
+});
+test("After and retake buttons show a Before reference before launching the system camera", () => {
+  assert.match(source,/afterBtn\.addEventListener\("click", \(e\) => \{ e\.stopPropagation\(\); showAfterReference/);
+  assert.match(source,/showAfterReference\(state\.activeShotId, false\)/);
+  assert.match(source,/title:"Match your Before photo", image:ref\.dataUrl/);
+  assert.match(source,/result\.status === "different"/);
+});

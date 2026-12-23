@@ -68,7 +68,7 @@ All rooms and photos stay in local browser storage on your device. No photos are
 
 ### Choosing a lens
 
-Use the lens selector and zoom shortcuts in the guided viewfinder when the browser exposes multiple cameras or zoom ratios. A saved live-camera selection is reused for the matching After shot. On Android, **Take Before photo** and **Take After photo** open the installed Camera app using Android's image capture intent, returning the full-resolution JPEG for alignment and scoring. Camera controls are determined by that Camera app; select the same lens and framing for both photos. If capture mode restricts the ultra-wide lens, use the standalone Camera app and **Import photo** for each shot. The live alignment overlay remains available under **Guided camera**.
+Use the lens selector and zoom shortcuts in the guided viewfinder when the browser exposes multiple cameras or zoom ratios. A saved live-camera selection is reused for the matching After shot. On Android, **Take Before photo** and **Take After photo** open the installed Camera app using Android's image capture intent, returning the full-resolution JPEG for alignment and scoring. Camera controls are determined by that Camera app; select the same lens and framing for both photos. If capture mode restricts the ultra-wide lens, use the standalone Camera app and **Import photo** for each shot. The Before reference screen reminds you of the saved lens/field of view. JPEG focal length and zoom metadata are saved locally before canvas processing; mismatched metadata triggers a retake prompt. Missing metadata is not treated as a match. The live alignment overlay remains available under **Guided camera**.
 
 ## Why two systems?
 

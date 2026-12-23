@@ -235,6 +235,8 @@
 
     pickerBeforeCanvas: null,
     pickerAfterCanvas: null,
+    pickerBeforeLens: null,
+    pickerAfterLens: null,
     singleFileTarget: null, // { mode: "new-before"|"after", shotId? }
   };
 
@@ -458,6 +460,100 @@
     renderSidebar();
     renderActiveScene();
   }
+
+  /* -------------------- Photo lens metadata -------------------- */
+  // Read only lens/device fields from JPEG EXIF, before canvas re-encoding strips metadata.
+  // No location, original timestamps or other EXIF values are retained.
+  function parsePhotoLens(buffer) {
+    try {
+      const v = new DataView(buffer);
+      if (v.byteLength < 4 || v.getUint16(0) !== 0xffd8) return null;
+      for (let p = 2; p + 4 <= v.byteLength;) {
+        if (v.getUint8(p++) !== 0xff) break;
+        while (p < v.byteLength && v.getUint8(p) === 0xff) p++;
+        const marker = v.getUint8(p++);
+        if (marker === 0xda || marker === 0xd9 || p + 2 > v.byteLength) break;
+        const len = v.getUint16(p), end = p + len, base = p + 8;
+        if (len < 2 || end > v.byteLength) break;
+        if (marker === 0xe1 && len >= 16 && v.getUint32(p + 2) === 0x45786966 && v.getUint16(p + 6) === 0) {
+          const order = v.getUint16(base);
+          if (order !== 0x4949 && order !== 0x4d4d) return null;
+          const le = order === 0x4949, u16 = x => v.getUint16(x, le), u32 = x => v.getUint32(x, le);
+          if (u16(base + 2) !== 42) return null;
+          const within = (x, n) => Number.isSafeInteger(x) && x >= base && n >= 0 && x + n <= end;
+          function ifd(offset) {
+            const start = base + offset, tags = {};
+            if (!within(start, 2)) return tags;
+            const n = u16(start);
+            if (n > 512 || !within(start + 2, 12 * n)) return tags;
+            for (let i = 0; i < n; i++) {
+              const at = start + 2 + 12 * i, tag = u16(at), type = u16(at + 2), count = u32(at + 4);
+              if (![0x010f,0x0110,0x8769,0x920a,0xa404,0xa405,0xa434].includes(tag)) continue;
+              const size = ({2:1,3:2,4:4,5:8})[type];
+              if (!size || !count || count > 256) continue;
+              const bytes = count * size, data = bytes <= 4 ? at + 8 : base + u32(at + 8);
+              if (!within(data, bytes)) continue;
+              if (type === 2) {
+                let val = "";
+                for (let j = 0; j < count && v.getUint8(data + j); j++) val += String.fromCharCode(v.getUint8(data + j));
+                tags[tag] = val.trim();
+              } else if (count === 1) {
+                if (type === 3) tags[tag] = u16(data);
+                else if (type === 4) tags[tag] = u32(data);
+                else if (type === 5 && u32(data + 4)) tags[tag] = u32(data) / u32(data + 4);
+              }
+            }
+            return tags;
+          }
+          const main = ifd(u32(base + 4)), sub = main[0x8769] ? ifd(main[0x8769]) : {};
+          const positive = x => Number.isFinite(x) && x > 0 ? x : null;
+          const out = { make: main[0x010f] || null, model: main[0x0110] || null,
+            focalMm: positive(sub[0x920a]), equivalentMm: positive(sub[0xa405]),
+            digitalZoom: positive(sub[0xa404]), lensModel: sub[0xa434] || null };
+          return out.focalMm || out.equivalentMm || out.lensModel ? out : null;
+        }
+        p = end;
+      }
+    } catch (_) { /* Invalid or unsupported metadata is unknown, never a match. */ }
+    return null;
+  }
+
+  async function readPhotoLens(file) {
+    try { return parsePhotoLens(await file.slice(0, 1024 * 1024).arrayBuffer()); }
+    catch (_) { return null; }
+  }
+
+  function photoLensLabel(lens) {
+    if (!lens) return "Lens not recorded";
+    if (lens.equivalentMm) {
+      const mm = lens.equivalentMm;
+      return (mm <= 18 ? "Ultra-wide view · " : "") + mm + " mm equivalent";
+    }
+    if (lens.focalMm) return Number(lens.focalMm.toFixed(2)) + " mm focal length";
+    return lens.lensModel || "Lens not recorded";
+  }
+
+  function comparePhotoLenses(before, after) {
+    if (!before || !after) return { status: "unknown", reason: "Lens metadata unavailable for one or both photos." };
+    const different = (a,b,absolute,relative) => a && b && Math.abs(a-b) > Math.max(absolute, Math.min(a,b)*relative);
+    const sameDevice = before.model && after.model && before.model.toLowerCase() === after.model.toLowerCase()
+      && (!before.make || !after.make || before.make.toLowerCase() === after.make.toLowerCase());
+    if (before.model && after.model && !sameDevice)
+      return { status:"different", reason:"The photos report different camera devices." };
+    if (different(before.equivalentMm,after.equivalentMm,1,0.08))
+      return { status:"different", reason:"The photos report different fields of view (zoom or lens)." };
+    if (sameDevice && different(before.focalMm,after.focalMm,0.15,0.05))
+      return { status:"different", reason:"The photos report different physical focal lengths." };
+    if (different(before.digitalZoom,after.digitalZoom,0.1,0.08))
+      return { status:"different", reason:"The photos report different digital zoom." };
+    if (sameDevice && before.focalMm && after.focalMm)
+      return { status:"match", reason:"Reported physical focal lengths match; check framing too." };
+    if (before.equivalentMm && after.equivalentMm)
+      return { status:"unknown", reason:"Reported fields of view are similar; physical lens is unverified." };
+    return { status:"unknown", reason:"There is not enough metadata to verify the physical lens." };
+  }
+
+  /* -------------------- End photo lens metadata -------------------- */
 
   /* -------------------- Image & Canvas Helpers -------------------- */
 
@@ -1542,6 +1638,7 @@
     meta.textContent = isDone
       ? `${formatTime(caps[0].takenAt)} → ${formatTime(caps[caps.length - 1].takenAt)}`
       : `Taken at ${formatTime(shot.createdAt)}`;
+    if (caps[0]?.photoLens) meta.textContent += " · " + photoLensLabel(caps[0].photoLens);
     body.append(title, meta);
 
     // Score chips (either pairwise or single-photo!)
@@ -1579,12 +1676,12 @@
 
       const addNextBtn = document.createElement("button");
       addNextBtn.type = "button"; addNextBtn.className = "shot-icon-btn"; addNextBtn.textContent = "＋ Add shot";
-      addNextBtn.addEventListener("click", (e) => { e.stopPropagation(); openSystemCamera("after", shot.id, true); });
+      addNextBtn.addEventListener("click", (e) => { e.stopPropagation(); showAfterReference(shot.id, true); });
       actions.appendChild(addNextBtn);
     } else {
       const afterBtn = document.createElement("button");
       afterBtn.type = "button"; afterBtn.className = "primary"; afterBtn.textContent = "Take After photo";
-      afterBtn.addEventListener("click", (e) => { e.stopPropagation(); openSystemCamera("after", shot.id, true); });
+      afterBtn.addEventListener("click", (e) => { e.stopPropagation(); showAfterReference(shot.id, true); });
       actions.appendChild(afterBtn);
 
       const scoreSingleBtn = document.createElement("button");
@@ -1709,7 +1806,7 @@
     await addBeforeShotToActiveScene(canvas, orientation, camera);
   }
 
-  async function addBeforeShotToActiveScene(canvas, orientation = null, camera = null) {
+  async function addBeforeShotToActiveScene(canvas, orientation = null, camera = null, photoLens = null) {
     const scene = getActiveScene();
     if (!scene) return;
     const existing = getShotsForScene(scene.id);
@@ -1728,7 +1825,7 @@
       warpValid: false,
       orientation,
       captures: [
-        { id: uid("cap"), dataUrl: url, alignedDataUrl: url, warpValid: false, orientation, camera, takenAt: now },
+        { id: uid("cap"), dataUrl: url, alignedDataUrl: url, warpValid: false, orientation, camera, photoLens, takenAt: now },
       ],
       cvMetrics: null,
       aiResult: null,
@@ -1750,7 +1847,7 @@
 
   /* -------------------- Comparison Studio & Async AI -------------------- */
 
-  async function finalizeShotComparison(shotId, afterCanvas) {
+  async function finalizeShotComparison(shotId, afterCanvas, photoLens = null) {
     const shot = ensureShotCaptures(getShot(shotId));
     if (!shot) return;
     state.activeShotId = shot.id;
@@ -1775,6 +1872,7 @@
       dataUrl: canvasDataUrl(afterCanvas, 0.85),
       alignedDataUrl: warpValid ? canvasDataUrl(alignedCanvas, 0.85) : null,
       warpValid,
+      photoLens,
       orientation: state.liveOrientation ? { ...state.liveOrientation } : null,
       takenAt: Date.now(),
     };
@@ -1929,6 +2027,9 @@
     const scene = getActiveScene();
     els.studioShotTitle.textContent = `${scene ? scene.name + " · " : ""}${shot.label || "Shot"}`;
     els.studioTimestamp.textContent = `#${state.compareAIndex + 1} (${formatTime(capA.takenAt)}) → #${state.compareBIndex + 1} (${formatTime(capB.takenAt)})`;
+    const lensResult = comparePhotoLenses(capA.photoLens, capB.photoLens);
+    if (capA.photoLens || capB.photoLens) els.studioTimestamp.textContent += " · " + lensResult.reason;
+    if (!state.warpValid) els.studioTimestamp.textContent += " · Automatic alignment unavailable; retake from the same position for a fair comparison.";
     populateTimelineSelectors(shot);
 
     els.beforeImage.src = capA.alignedDataUrl || capA.dataUrl;
@@ -2294,6 +2395,7 @@
 
   function openFileModal() {
     state.pickerBeforeCanvas = null; state.pickerAfterCanvas = null;
+    state.pickerBeforeLens = null; state.pickerAfterLens = null;
     els.beforeFileInput.value = ""; els.afterFileInput.value = "";
     show(els.beforeFilePreview, false); show(els.afterFilePreview, false);
     show(els.beforeFileLabel, true); show(els.afterFileLabel, true);
@@ -2303,13 +2405,13 @@
 
   async function onPickerFile(which, file) {
     if (!file) return;
-    const canvas = await loadCanvasFromFile(file, CAPTURE_MAX);
+    const [canvas, lens] = await Promise.all([loadCanvasFromFile(file, CAPTURE_MAX), readPhotoLens(file)]);
     const url = canvasDataUrl(scaledCanvas(canvas, 400), 0.8);
     if (which === "before") {
-      state.pickerBeforeCanvas = canvas; els.beforeFilePreview.src = url;
+      state.pickerBeforeCanvas = canvas; state.pickerBeforeLens = lens; els.beforeFilePreview.src = url;
       show(els.beforeFilePreview, true); show(els.beforeFileLabel, false);
     } else {
-      state.pickerAfterCanvas = canvas; els.afterFilePreview.src = url;
+      state.pickerAfterCanvas = canvas; state.pickerAfterLens = lens; els.afterFilePreview.src = url;
       show(els.afterFilePreview, true); show(els.afterFileLabel, false);
     }
     els.compareFilesBtn.disabled = !(state.pickerBeforeCanvas && state.pickerAfterCanvas);
@@ -2324,7 +2426,7 @@
       try {
         const nativeVer = window.IsItCleanNative.getVersionName?.() || webVer;
         const nativeCode = window.IsItCleanNative.getVersionCode?.() || "";
-        label = nativeCode ? `v${nativeVer} (b${nativeCode})` : `v${nativeVer}`;
+        label = nativeVer === webVer && nativeCode ? `v${webVer} (b${nativeCode})` : `v${webVer}`;
         show(els.checkUpdatesBtn, true);
       } catch (_) { /* ignore */ }
     }
@@ -2363,10 +2465,10 @@
   els.backToSceneBtn.addEventListener("click", () => setScreen("scene"));
   els.backToSceneTop.addEventListener("click", () => setScreen("scene"));
   els.addNextCaptureBtn.addEventListener("click", () => {
-    if (state.activeShotId) openSystemCamera("after", state.activeShotId, true);
+    if (state.activeShotId) showAfterReference(state.activeShotId, true);
   });
   els.retakeAfterTop.addEventListener("click", () => {
-    if (state.activeShotId) openSystemCamera("after", state.activeShotId, false);
+    if (state.activeShotId) showAfterReference(state.activeShotId, false);
   });
   els.compareASelect.addEventListener("change", () => {
     if (!state.activeShotId) return;
@@ -2429,6 +2531,49 @@
   function openFullCamera() {
     openSystemCamera(state.cameraTargetMode, state.cameraTargetShotId, state.cameraAppendMode);
   }
+
+  // A real reference image before entering the OEM camera; OEM UIs cannot display our live overlay.
+  function showPhotoPrompt({title, image, detail, primary, secondary, cancel, onPrimary, onSecondary, onCancel}) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "capture-reference";
+    dialog.setAttribute("aria-label", title);
+    const heading = document.createElement("h2"); heading.textContent = title;
+    dialog.appendChild(heading);
+    if (image) {
+      const photo = document.createElement("img"); photo.src = image; photo.alt = "Before photo reference";
+      dialog.appendChild(photo);
+    }
+    const message = document.createElement("p"); message.textContent = detail; dialog.appendChild(message);
+    const actions = document.createElement("div"); actions.className = "reference-actions";
+    const close = () => { dialog.close(); dialog.remove(); };
+    function button(label, css, fn) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.className = css;
+      b.addEventListener("click", () => { close(); fn?.(); }); actions.appendChild(b);
+    }
+    button(primary, "primary", onPrimary);
+    if (secondary) button(secondary, "secondary", onSecondary);
+    button(cancel || "Cancel", "secondary", onCancel);
+    dialog.appendChild(actions);
+    dialog.addEventListener("cancel", e => { e.preventDefault(); close(); onCancel?.(); });
+    document.body.appendChild(dialog); dialog.showModal();
+  }
+
+  function showAfterReference(shotId, appendMode = true) {
+    const ref = ensureShotCaptures(getShot(shotId))?.captures?.[0];
+    if (!ref?.dataUrl) return;
+    const lens = ref.photoLens;
+    const info = lens ? photoLensLabel(lens) : "Original lens not recorded";
+    const tip = lens?.equivalentMm && lens.equivalentMm <= 18
+      ? "Select the same ultra-wide zoom in your Camera app (for example 0.5×)."
+      : "Select the same lens and zoom you used for Before.";
+    showPhotoPrompt({
+      title:"Match your Before photo", image:ref.dataUrl,
+      detail:info + ". " + tip + " Stand in the same spot and match walls, corners and furniture.",
+      primary:"Open phone camera", secondary:"Import After photo",
+      onPrimary:() => openSystemCamera("after", shotId, appendMode),
+      onSecondary:() => openSinglePhotoPicker("after", shotId, appendMode),
+    });
+  }
   els.fullCameraBtn?.addEventListener("click", openFullCamera);
   function cancelSystemCamera() {
     state.singleFileTarget = null;
@@ -2452,18 +2597,30 @@
     if (!file) return;
     const target = state.singleFileTarget || { mode: "new-before", shotId: null, appendMode: true };
     state.singleFileTarget = null;
-    const canvas = await loadCanvasFromFile(file, CAPTURE_MAX);
+    const [canvas, photoLens] = await Promise.all([loadCanvasFromFile(file, CAPTURE_MAX), readPhotoLens(file)]);
     stopStream();
     state.cameraAppendMode = target.appendMode !== false;
     state.liveOrientation = null;
     if (target.mode === "after" && target.shotId) {
       const shot = ensureShotCaptures(getShot(target.shotId));
       if (!shot?.captures?.[0]?.dataUrl) return;
-      state.beforeCanvas = canvasFromImage(await loadImageFromUrl(shot.captures[0].dataUrl), CAPTURE_MAX);
+      const ref = shot.captures[0];
+      const result = comparePhotoLenses(ref.photoLens, photoLens);
+      if (result.status === "different") {
+        const usePhoto = await new Promise(resolve => showPhotoPrompt({
+          title:"Lens or zoom differs", image:ref.dataUrl,
+          detail:photoLensLabel(ref.photoLens) + " → " + photoLensLabel(photoLens) + ". " + result.reason + " Retaking is recommended.",
+          primary:"Retake photo", secondary:"Use anyway", cancel:"Cancel",
+          onPrimary:() => { resolve(false); openSystemCamera("after", target.shotId, target.appendMode); },
+          onSecondary:() => resolve(true), onCancel:() => { resolve(false); if (state.phase.startsWith("camera-")) setScreen("scene"); },
+        }));
+        if (!usePhoto) return;
+      }
+      state.beforeCanvas = canvasFromImage(await loadImageFromUrl(ref.dataUrl), CAPTURE_MAX);
       await waitForOpenCv(2500);
-      await finalizeShotComparison(target.shotId, canvas);
+      await finalizeShotComparison(target.shotId, canvas, photoLens);
     } else {
-      await addBeforeShotToActiveScene(canvas, null);
+      await addBeforeShotToActiveScene(canvas, null, null, photoLens);
     }
   }
   els.singleFileInput.addEventListener("change", (e) => {
@@ -2547,6 +2704,15 @@
   els.afterFileInput.addEventListener("change", (e) => onPickerFile("after", e.target.files?.[0]));
   els.compareFilesBtn.addEventListener("click", async () => {
     if (!state.pickerBeforeCanvas || !state.pickerAfterCanvas) return;
+    const lensResult = comparePhotoLenses(state.pickerBeforeLens, state.pickerAfterLens);
+    if (lensResult.status === "different") {
+      const proceed = await new Promise(resolve => showPhotoPrompt({
+        title:"Lens or zoom differs", detail:lensResult.reason + " Choose a matching photo for a fair comparison.",
+        primary:"Choose another photo", secondary:"Use anyway",
+        onPrimary:() => resolve(false), onSecondary:() => resolve(true), onCancel:() => resolve(false),
+      }));
+      if (!proceed) return;
+    }
     show(els.fileModal, false);
     const scene = getActiveScene();
     const existing = getShotsForScene(scene.id);
@@ -2565,7 +2731,7 @@
       warpValid: false,
       orientation: null,
       captures: [
-        { id: uid("cap"), dataUrl: beforeUrl, alignedDataUrl: beforeUrl, warpValid: false, orientation: null, takenAt: now },
+        { id: uid("cap"), dataUrl: beforeUrl, alignedDataUrl: beforeUrl, warpValid: false, orientation: null, photoLens: state.pickerBeforeLens, takenAt: now },
       ],
       cvMetrics: null,
       aiResult: null,
@@ -2576,7 +2742,7 @@
     state.beforeCanvas = state.pickerBeforeCanvas;
     state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
     await waitForOpenCv(2500);
-    await finalizeShotComparison(shot.id, state.pickerAfterCanvas);
+    await finalizeShotComparison(shot.id, state.pickerAfterCanvas, state.pickerAfterLens);
   });
 
   window.addEventListener("resize", () => {

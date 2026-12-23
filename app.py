@@ -15,7 +15,7 @@ from scoring import ScoringError, score_images, score_single_image
 from shared_llm import SharedLLMUnavailable
 
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.5.1"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = int(
