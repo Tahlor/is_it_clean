@@ -15,7 +15,7 @@
 - The web UI is the source of truth. Do not create a separate native Android UI or duplicate scoring/alignment logic in the wrapper.
 - PWA installability (`manifest.webmanifest`, root-scoped service worker, icons, standalone display) is a product invariant, not optional polish.
 - The service worker may cache the shell but must not cache scoring API responses or room-photo payloads.
-- The Android wrapper hosts the HTTPS web app, bridges camera permissions, preserves optional session behavior, and hands external navigation to Android. A native hardware-only capture fallback may expose lenses and zoom unavailable to WebView; it must hand the JPEG back to the web UI, never duplicate scoring or alignment.
+- The Android wrapper hosts the HTTPS web app, bridges camera permissions, preserves optional session behavior, and hands external navigation to Android. The default photo path uses Android's installed Camera app and returns the full-sized image to the web UI; guided camera is optional. Never duplicate scoring or alignment. Provide explicit photo import if the OEM capture intent limits lens choices.
 - The Android build URL must remain configurable; never require source edits to move the production endpoint.
 - Keep APK generation automated on `master`. Store signing credentials must never be committed.
 - iOS uses the PWA by default unless a native iOS requirement is explicitly added later.

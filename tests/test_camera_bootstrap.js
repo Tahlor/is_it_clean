@@ -44,3 +44,48 @@ test("partial shell gets only missing controls; missing viewfinder is tolerated"
   assert.equal(result.inserted.length, 1);
   assert.equal(loadShell([], false).inserted.length, 0);
 });
+
+function captureHarness() {
+  const state = { cameraTargetMode: "new-before", cameraTargetShotId: null, cameraAppendMode: true };
+  const calls = [];
+  const els = {
+    nativeCameraInput: { value: "old", click() { calls.push(["camera", state.singleFileTarget, this.value]); } },
+    singleFileInput: { value: "old", click() { calls.push(["gallery", state.singleFileTarget, this.value]); } },
+  };
+  const code = source.slice(source.indexOf("  function openPhotoInput("), source.indexOf("  els.fullCameraBtn?.addEventListener"));
+  const api = vm.runInNewContext(code + "\n({openSystemCamera, openSinglePhotoPicker, openFullCamera})", {
+    state, els, getShot: id => id === "shot" ? {id} : null, stopStream: () => calls.push(["stop"])
+  });
+  return { state, calls, api };
+}
+
+test("system camera is the default before, after and retake path", () => {
+  const { state, calls, api } = captureHarness();
+  api.openSystemCamera("new-before");
+  assert.equal(JSON.stringify(calls[1]), JSON.stringify(["camera", {mode:"new-before", shotId:null, appendMode:true}, ""]));
+  api.openSystemCamera("after", "shot", false);
+  assert.equal(state.cameraAppendMode, false);
+  assert.equal(JSON.stringify(calls[3]), JSON.stringify(["camera", {mode:"after", shotId:"shot", appendMode:false}, ""]));
+  api.openFullCamera();
+  assert.equal(state.singleFileTarget.appendMode, false);
+  assert.match(source, /els\.startCamera\.addEventListener\("click", \(\) => openSystemCamera\("new-before"\)\)/);
+});
+
+test("gallery import targets the selected shot without starting camera; invalid targets do nothing", () => {
+  const { calls, api } = captureHarness();
+  api.openSystemCamera("after", "missing");
+  assert.equal(calls.length, 0);
+  api.openSinglePhotoPicker("after", "shot");
+  assert.equal(JSON.stringify(calls[0]), JSON.stringify(["gallery", {mode:"after", shotId:"shot", appendMode:true}, ""]));
+});
+
+test("native capture requests full resolution from the system camera and handles null result intent", () => {
+  const java = fs.readFileSync(path.join(__dirname, "../android/app/src/main/java/com/taylorarchibald/isitclean/MainActivity.java"), "utf8");
+  assert.match(java, /new Intent\(MediaStore\.ACTION_IMAGE_CAPTURE\)/);
+  assert.match(java, /intent\.putExtra\(MediaStore\.EXTRA_OUTPUT, cameraOutputUri\)/);
+  assert.match(java, /intent\.setClipData\(ClipData\.newRawUri/);
+  assert.match(java, /resultCode == RESULT_OK && cameraOutputUri != null/);
+  assert.match(java, /cameraOutputFile\.length\(\) > 0/);
+  assert.match(java, /captured \? new Uri\[\]\{cameraOutputUri\} : null/);
+  assert.doesNotMatch(java, /LensCameraActivity/);
+});

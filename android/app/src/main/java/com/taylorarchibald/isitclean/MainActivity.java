@@ -5,11 +5,13 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ClipData;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
@@ -41,10 +43,14 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final int CAMERA_PERMISSION_REQUEST = 1001;
     private static final int FILE_CHOOSER_REQUEST = 1002;
+    private static final int SYSTEM_CAPTURE_PERMISSION_REQUEST = 1003;
+    private static final int SYSTEM_CAPTURE_REQUEST = 1004;
 
     private WebView webView;
     private PermissionRequest pendingWebPermission;
     private ValueCallback<Uri[]> filePathCallback;
+    private Uri cameraOutputUri;
+    private File cameraOutputFile;
 
     private int insetTopPx = 0;
     private int insetRightPx = 0;
@@ -137,26 +143,27 @@ public class MainActivity extends Activity {
                     ValueCallback<Uri[]> callback,
                     FileChooserParams params
             ) {
-                if (filePathCallback != null) {
-                    filePathCallback.onReceiveValue(null);
-                }
+                finishFileChooser(null);
+                clearCaptureOutput(false);
                 filePathCallback = callback;
-                try {
-                    Intent intent = params.isCaptureEnabled()
-                            ? new Intent(MainActivity.this, LensCameraActivity.class)
-                            : params.createIntent();
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
-                    return true;
-                } catch (Exception e) {
-                    filePathCallback = null;
-                    return false;
+                if (params.isCaptureEnabled()) {
+                    // Android's installed camera, not a third-party camera view.
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        launchSystemCamera();
+                    } else {
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, SYSTEM_CAPTURE_PERMISSION_REQUEST);
+                    }
+                } else {
+                    try {
+                        startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+                    } catch (Exception e) {
+                        finishFileChooser(null);
+                        Toast.makeText(MainActivity.this, "Could not open photo picker.", Toast.LENGTH_SHORT).show();
+                    }
                 }
+                return true;
             }
         });
-
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
-        }
 
         webView.loadUrl(BuildConfig.WEB_APP_URL);
         checkForUpdatesAsync(false);
@@ -362,19 +369,78 @@ public class MainActivity extends Activity {
         requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
     }
 
+    private void finishFileChooser(Uri[] results) {
+        ValueCallback<Uri[]> callback = filePathCallback;
+        filePathCallback = null;
+        if (callback != null) callback.onReceiveValue(results);
+    }
+
+    private void clearCaptureOutput(boolean keepFile) {
+        if (cameraOutputUri != null) {
+            revokeUriPermission(cameraOutputUri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        }
+        if (!keepFile && cameraOutputFile != null) cameraOutputFile.delete();
+        cameraOutputUri = null;
+        cameraOutputFile = null;
+    }
+
+    private void launchSystemCamera() {
+        if (filePathCallback == null) return;
+        try {
+            File dir = new File(getCacheDir(), "camera");
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("Camera cache unavailable");
+            File[] stale = dir.listFiles();
+            if (stale != null) {
+                long cutoff = System.currentTimeMillis() - 86400000L;
+                for (File file : stale) {
+                    if (file.isFile() && file.lastModified() < cutoff) file.delete();
+                }
+            }
+            cameraOutputFile = File.createTempFile("capture-", ".jpg", dir);
+            cameraOutputUri = FileProvider.getUriForFile(this, BuildConfig.APPLICATION_ID + ".fileprovider", cameraOutputFile);
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            // A URI is needed for the original-resolution image, rather than a thumbnail.
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutputUri);
+            intent.setClipData(ClipData.newRawUri("Photo", cameraOutputUri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(intent, SYSTEM_CAPTURE_REQUEST);
+        } catch (Exception e) {
+            clearCaptureOutput(false);
+            finishFileChooser(null);
+            Toast.makeText(this, "Could not open your camera app. Take a photo in Camera and import it instead.", Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == FILE_CHOOSER_REQUEST && filePathCallback != null) {
-            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-            filePathCallback.onReceiveValue(results);
-            filePathCallback = null;
+        if (requestCode == SYSTEM_CAPTURE_REQUEST) {
+            boolean captured = resultCode == RESULT_OK && cameraOutputUri != null
+                    && cameraOutputFile != null && cameraOutputFile.length() > 0;
+            Uri[] results = captured ? new Uri[]{cameraOutputUri} : null;
+            // The OEM camera can return RESULT_OK with a null Intent; use our output file.
+            clearCaptureOutput(captured);
+            finishFileChooser(results);
+            if (resultCode == RESULT_OK && !captured) {
+                Toast.makeText(this, "No full-size photo returned. Import it from your gallery instead.", Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == FILE_CHOOSER_REQUEST) {
+            finishFileChooser(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == SYSTEM_CAPTURE_PERMISSION_REQUEST) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchSystemCamera();
+            } else {
+                finishFileChooser(null);
+                Toast.makeText(this, "Camera permission denied. You can import a photo instead.", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (requestCode != CAMERA_PERMISSION_REQUEST || pendingWebPermission == null) return;
 
         PermissionRequest request = pendingWebPermission;
@@ -397,6 +463,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        finishFileChooser(null);
+        clearCaptureOutput(false);
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();

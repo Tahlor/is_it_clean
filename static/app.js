@@ -42,6 +42,9 @@
     statDone: $("statDone"),
     startCamera: $("startCamera"),
     startCameraLabel: $("startCameraLabel"),
+    guidedBeforeBtn: $("guidedBeforeBtn"),
+    importBeforeBtn: $("importBeforeBtn"),
+    guidedAfterBtn: $("guidedAfterBtn"),
     openPickerBtn: $("openPickerBtn"),
     emptySceneCard: $("emptySceneCard"),
     shotsPanel: $("shotsPanel"),
@@ -1470,7 +1473,7 @@
     show(els.shotsPanel, shots.length > 0);
     show(els.clearDoneBtn, done > 0);
 
-    els.startCameraLabel.textContent = shots.length > 0 ? "Snap new Before" : "Start camera";
+    els.startCameraLabel.textContent = "Take Before photo";
     els.shotsHeading.textContent = `${shots.length} ${shots.length === 1 ? "Shot" : "Shots"} in ${scene.name}`;
     els.sceneSubtitle.textContent = shots.length === 0
       ? "Take as many Before & After shots of this scene as you want — room, desk, yard, or outdoors."
@@ -1576,12 +1579,12 @@
 
       const addNextBtn = document.createElement("button");
       addNextBtn.type = "button"; addNextBtn.className = "shot-icon-btn"; addNextBtn.textContent = "＋ Add shot";
-      addNextBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id, true); });
+      addNextBtn.addEventListener("click", (e) => { e.stopPropagation(); openSystemCamera("after", shot.id, true); });
       actions.appendChild(addNextBtn);
     } else {
       const afterBtn = document.createElement("button");
-      afterBtn.type = "button"; afterBtn.className = "primary"; afterBtn.textContent = "Line up After";
-      afterBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id, true); });
+      afterBtn.type = "button"; afterBtn.className = "primary"; afterBtn.textContent = "Take After photo";
+      afterBtn.addEventListener("click", (e) => { e.stopPropagation(); openSystemCamera("after", shot.id, true); });
       actions.appendChild(afterBtn);
 
       const scoreSingleBtn = document.createElement("button");
@@ -1589,17 +1592,20 @@
       scoreSingleBtn.addEventListener("click", (e) => { e.stopPropagation(); openShotStudio(shot.id); });
       actions.appendChild(scoreSingleBtn);
 
-      const fileBtn = document.createElement("button");
-      fileBtn.type = "button"; fileBtn.className = "shot-icon-btn"; fileBtn.textContent = "Pick file";
-      fileBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.singleFileTarget = { mode: "after", shotId: shot.id };
-        state.cameraAppendMode = true;
-        els.singleFileInput.value = "";
-        els.singleFileInput.click();
-      });
-      actions.appendChild(fileBtn);
     }
+
+    const guidedBtn = document.createElement("button");
+    guidedBtn.type = "button"; guidedBtn.className = "shot-icon-btn"; guidedBtn.textContent = "Guided camera";
+    guidedBtn.addEventListener("click", (e) => { e.stopPropagation(); enterCameraAfterForShot(shot.id, true); });
+    actions.appendChild(guidedBtn);
+
+    const fileBtn = document.createElement("button");
+    fileBtn.type = "button"; fileBtn.className = "shot-icon-btn"; fileBtn.textContent = "Import photo";
+    fileBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openSinglePhotoPicker("after", shot.id, true);
+    });
+    actions.appendChild(fileBtn);
 
     const delBtn = document.createElement("button");
     delBtn.type = "button"; delBtn.className = "shot-icon-btn danger"; delBtn.textContent = "✕";
@@ -2344,7 +2350,12 @@
   });
   els.deleteSceneBtn.addEventListener("click", deleteActiveScene);
 
-  els.startCamera.addEventListener("click", enterCameraBefore);
+  els.startCamera.addEventListener("click", () => openSystemCamera("new-before"));
+  els.guidedBeforeBtn?.addEventListener("click", enterCameraBefore);
+  els.importBeforeBtn?.addEventListener("click", () => openSinglePhotoPicker("new-before"));
+  els.guidedAfterBtn?.addEventListener("click", () => {
+    if (state.activeShotId) enterCameraAfterForShot(state.activeShotId, true);
+  });
   els.openPickerBtn.addEventListener("click", openFileModal);
   els.checkUpdatesBtn.addEventListener("click", () => {
     try { window.IsItCleanNative?.checkForUpdates?.(); } catch (_) { /* ignore */ }
@@ -2352,10 +2363,10 @@
   els.backToSceneBtn.addEventListener("click", () => setScreen("scene"));
   els.backToSceneTop.addEventListener("click", () => setScreen("scene"));
   els.addNextCaptureBtn.addEventListener("click", () => {
-    if (state.activeShotId) enterCameraAfterForShot(state.activeShotId, true);
+    if (state.activeShotId) openSystemCamera("after", state.activeShotId, true);
   });
   els.retakeAfterTop.addEventListener("click", () => {
-    if (state.activeShotId) enterCameraAfterForShot(state.activeShotId, false);
+    if (state.activeShotId) openSystemCamera("after", state.activeShotId, false);
   });
   els.compareASelect.addEventListener("change", () => {
     if (!state.activeShotId) return;
@@ -2398,35 +2409,53 @@
     switchCamera(null, state.facingMode === "environment" ? "user" : "environment");
   });
   els.lensSelect?.addEventListener("change", () => switchCamera({ deviceId: els.lensSelect.value }));
+  function openPhotoInput(input, mode, shotId = null, appendMode = true) {
+    if (mode === "after" && !getShot(shotId)) return;
+    state.cameraTargetMode = mode;
+    state.cameraTargetShotId = shotId;
+    state.cameraAppendMode = appendMode;
+    state.singleFileTarget = { mode, shotId, appendMode };
+    if (input === els.nativeCameraInput) stopStream();
+    // Keep this synchronous: browsers must see a direct user gesture to launch capture.
+    input.value = "";
+    input.click();
+  }
+  function openSystemCamera(mode, shotId = null, appendMode = true) {
+    openPhotoInput(els.nativeCameraInput, mode, shotId, appendMode);
+  }
+  function openSinglePhotoPicker(mode, shotId = null, appendMode = true) {
+    openPhotoInput(els.singleFileInput, mode, shotId, appendMode);
+  }
   function openFullCamera() {
-    state.singleFileTarget = { mode: state.cameraTargetMode, shotId: state.cameraTargetShotId };
-    stopStream();
-    els.nativeCameraInput.value = "";
-    els.nativeCameraInput.click();
+    openSystemCamera(state.cameraTargetMode, state.cameraTargetShotId, state.cameraAppendMode);
   }
   els.fullCameraBtn?.addEventListener("click", openFullCamera);
-  els.nativeCameraInput.addEventListener("cancel", () => {
+  function cancelSystemCamera() {
+    state.singleFileTarget = null;
     if (state.phase === "camera-before" || state.phase === "camera-after") switchCamera(state.cameraPreference);
-  });
+  }
+  els.nativeCameraInput.addEventListener("cancel", cancelSystemCamera);
+  els.singleFileInput.addEventListener("cancel", () => { state.singleFileTarget = null; });
   els.shutterBtn.addEventListener("click", () => {
     if (state.phase === "camera-before") captureBeforeFromCamera();
     else if (state.phase === "camera-after") captureAfterFromCamera();
   });
   els.hudFileBtn.addEventListener("click", () => {
-    state.singleFileTarget = {
-      mode: state.phase === "camera-after" ? "after" : "new-before",
-      shotId: state.cameraTargetShotId,
-    };
-    els.singleFileInput.value = "";
-    els.singleFileInput.click();
+    openSinglePhotoPicker(
+      state.phase === "camera-after" ? "after" : "new-before",
+      state.cameraTargetShotId,
+      state.cameraAppendMode,
+    );
   });
 
   async function handlePickedSinglePhoto(file) {
     if (!file) return;
-    const canvas = await loadCanvasFromFile(file, CAPTURE_MAX);
-    const target = state.singleFileTarget || { mode: "new-before", shotId: null };
+    const target = state.singleFileTarget || { mode: "new-before", shotId: null, appendMode: true };
     state.singleFileTarget = null;
+    const canvas = await loadCanvasFromFile(file, CAPTURE_MAX);
     stopStream();
+    state.cameraAppendMode = target.appendMode !== false;
+    state.liveOrientation = null;
     if (target.mode === "after" && target.shotId) {
       const shot = ensureShotCaptures(getShot(target.shotId));
       if (!shot?.captures?.[0]?.dataUrl) return;
@@ -2437,11 +2466,14 @@
       await addBeforeShotToActiveScene(canvas, null);
     }
   }
-  els.singleFileInput.addEventListener("change", (e) => handlePickedSinglePhoto(e.target.files?.[0]));
+  els.singleFileInput.addEventListener("change", (e) => {
+    if (e.target.files?.[0]) handlePickedSinglePhoto(e.target.files[0]).catch(err => showError(err.message || "Could not load photo."));
+    else state.singleFileTarget = null;
+  });
   els.nativeCameraInput.addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (file) handlePickedSinglePhoto(file).catch(err => showError(err.message || "Could not load photo."));
-    else if (state.phase === "camera-before" || state.phase === "camera-after") switchCamera(state.cameraPreference);
+    else cancelSystemCamera();
   });
 
   document.querySelectorAll(".seg-btn").forEach((btn) => {

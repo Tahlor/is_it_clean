@@ -28,7 +28,7 @@ The cached shell can open offline after a successful visit, but cleanliness scor
 `android/` is a deliberately thin native WebView shell. It does not fork the product UI. It:
 
 - loads the same HTTPS web app;
-- grants camera permission for the guided web viewfinder and the optional native **Full camera** capture view;
+- grants camera permission for the guided web viewfinder and the default system Camera capture;
 - keeps same-host navigation inside the app and sends external navigation to Android;
 - shares cookies with the WebView for optional account access; room capture and comparison should work without signing in;
 - refuses a non-HTTPS build URL.
@@ -51,7 +51,7 @@ On iOS, the PWA is the default installable target. There is no separate native i
 
 ## Product flow
 
-1. Open **Today's Cleanup** dashboard and tap **Start camera** / **Survey new room** to snap a **Before** photo, tag the room name & person (e.g. `Kitchen` · `Sam`), and optionally tap **Save & Survey Another** to walk around surveying multiple rooms in a row.
+1. Open **Today's Cleanup** dashboard and tap **Take Before photo** to snap a **Before** photo, tag the room name & person (e.g. `Kitchen` · `Sam`), and optionally tap **Save & Survey Another** to walk around surveying multiple rooms in a row.
 2. All active rooms and before photos stay saved locally in IndexedDB on your device so you can lock your phone and clean.
 3. Return to the dashboard and tap **Line up After** on any room. Use **Edge Outlines**, **Ghost** (with opacity slider), **Hold-to-Flicker**, a **60fps IMU tilt reticle**, and live OpenCV homography guidance (with optional steady-lock auto-snap) to match the original shot.
 4. Immediately explore the **Layered Comparison Studio** (no waiting for an API call):
@@ -68,7 +68,7 @@ All rooms and photos stay in local browser storage on your device. No photos are
 
 ### Choosing a lens
 
-Use the lens selector and zoom shortcuts in the guided viewfinder when the browser exposes multiple cameras or zoom ratios. A saved live-camera selection is reused for the matching After shot. The Android **Full camera** button uses native camera hardware via CameraX, including its reported sub-1× ultra-wide zoom when supported. It is a manual capture path: select the same lens and framing for Before and After; the web app still registers and compares the resulting photos. Devices that do not expose ultra-wide to third-party apps cannot be forced to use it.
+Use the lens selector and zoom shortcuts in the guided viewfinder when the browser exposes multiple cameras or zoom ratios. A saved live-camera selection is reused for the matching After shot. On Android, **Take Before photo** and **Take After photo** open the installed Camera app using Android's image capture intent, returning the full-resolution JPEG for alignment and scoring. Camera controls are determined by that Camera app; select the same lens and framing for both photos. If capture mode restricts the ultra-wide lens, use the standalone Camera app and **Import photo** for each shot. The live alignment overlay remains available under **Guided camera**.
 
 ## Why two systems?
 
