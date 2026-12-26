@@ -19,22 +19,12 @@
   ensureLensControls();
 
   const els = {
-    drawerBackdrop: $("drawerBackdrop"),
     appLayout: $("appLayout"),
-    sceneSidebar: $("sceneSidebar"),
     versionBadge: $("versionBadge"),
-    mobileVersionBadge: $("mobileVersionBadge"),
-    closeDrawerBtn: $("closeDrawerBtn"),
-    openDrawerBtn: $("openDrawerBtn"),
-    mobileSceneName: $("mobileSceneName"),
-    addSceneBtn: $("addSceneBtn"),
-    sceneList: $("sceneList"),
     checkUpdatesBtn: $("checkUpdatesBtn"),
     backToSceneTop: $("backToSceneTop"),
 
     sceneView: $("sceneView"),
-    sceneTitleInput: $("sceneTitleInput"),
-    deleteSceneBtn: $("deleteSceneBtn"),
     sceneSubtitle: $("sceneSubtitle"),
     sceneStats: $("sceneStats"),
     statTotal: $("statTotal"),
@@ -42,10 +32,7 @@
     statDone: $("statDone"),
     startCamera: $("startCamera"),
     startCameraLabel: $("startCameraLabel"),
-    guidedBeforeBtn: $("guidedBeforeBtn"),
     importBeforeBtn: $("importBeforeBtn"),
-    guidedAfterBtn: $("guidedAfterBtn"),
-    openPickerBtn: $("openPickerBtn"),
     emptySceneCard: $("emptySceneCard"),
     shotsPanel: $("shotsPanel"),
     shotsHeading: $("shotsHeading"),
@@ -54,9 +41,13 @@
 
     result: $("result"),
     backToSceneBtn: $("backToSceneBtn"),
-    backSceneName: $("backSceneName"),
     addNextCaptureBtn: $("addNextCaptureBtn"),
+    studioMenuBtn: $("studioMenuBtn"),
+    studioMenu: $("studioMenu"),
     retakeAfterTop: $("retakeAfterTop"),
+    studioImportBtn: $("studioImportBtn"),
+    guidedAfterBtn: $("guidedAfterBtn"),
+    studioDeleteBtn: $("studioDeleteBtn"),
     studioShotTitle: $("studioShotTitle"),
     studioTimestamp: $("studioTimestamp"),
     warpToggleBtn: $("warpToggleBtn"),
@@ -67,9 +58,8 @@
     heatmapOverlay: $("heatmapOverlay"),
     splitLine: $("splitLine"),
     compareBadge: $("compareBadge"),
-    timelineBar: $("timelineBar"),
-    compareASelect: $("compareASelect"),
-    compareBSelect: $("compareBSelect"),
+    seriesBar: $("seriesBar"),
+    seriesStrip: $("seriesStrip"),
     studioModesBar: $("studioModesBar"),
 
     fadeControls: $("fadeControls"),
@@ -157,15 +147,6 @@
     errorPickFiles: $("errorPickFiles"),
     errorBack: $("errorBack"),
 
-    fileModal: $("fileModal"),
-    closeFileModal: $("closeFileModal"),
-    beforeFileInput: $("beforeFileInput"),
-    afterFileInput: $("afterFileInput"),
-    beforeFilePreview: $("beforeFilePreview"),
-    afterFilePreview: $("afterFilePreview"),
-    beforeFileLabel: $("beforeFileLabel"),
-    afterFileLabel: $("afterFileLabel"),
-    compareFilesBtn: $("compareFilesBtn"),
     singleFileInput: $("singleFileInput"),
     nativeCameraInput: $("nativeCameraInput"),
   };
@@ -320,14 +301,8 @@
     return shot;
   }
 
-  function getActiveScene() {
-    return state.scenes.find((s) => s.id === state.activeSceneId) || state.scenes[0] || null;
-  }
-
-  function getShotsForScene(sceneId) {
-    return state.shots
-      .filter((sh) => sh.sceneId === sceneId)
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  function getAllShots() {
+    return [...state.shots].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
 
   function getShot(shotId) {
@@ -398,32 +373,18 @@
   }
 
   async function loadAndMigrateData() {
-    let scenes = await dbGetAll(SCENES_STORE);
+    const scenes = await dbGetAll(SCENES_STORE);
     let shots = await dbGetAll(SHOTS_STORE);
+    const sceneNames = new Map(scenes.map((s) => [s.id, s.name]));
 
-    if (scenes.length === 0) {
-      const now = Date.now();
-      scenes = DEFAULT_SCENE_NAMES.map((name, idx) => ({
-        id: uid("sc"),
-        name,
-        createdAt: now + idx,
-      }));
-      for (const sc of scenes) await dbPut(SCENES_STORE, sc);
-
-      // Migrate any v2 rooms into matching scenes if present
+    // Migrate any legacy v2 rooms if no shots exist yet
+    if (shots.length === 0) {
       const legacyRooms = await dbGetAll("rooms");
       for (const rm of legacyRooms) {
         if (!rm.beforeDataUrl) continue;
-        let targetScene = scenes.find((s) => s.name.toLowerCase() === (rm.name || "").trim().toLowerCase());
-        if (!targetScene) {
-          targetScene = { id: uid("sc"), name: rm.name || "General", createdAt: Date.now() };
-          scenes.push(targetScene);
-          await dbPut(SCENES_STORE, targetScene);
-        }
         const shot = {
           id: rm.id || uid("sh"),
-          sceneId: targetScene.id,
-          label: rm.assignee ? `${rm.name} (${rm.assignee})` : "Shot 1",
+          label: rm.assignee ? `${rm.name} (${rm.assignee})` : (rm.name || "Shot 1"),
           status: rm.status === "done" ? "done" : "waiting",
           createdAt: rm.createdAt || Date.now(),
           completedAt: rm.completedAt || null,
@@ -440,11 +401,14 @@
       }
     }
 
-    scenes.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    state.scenes = scenes;
-    state.shots = shots.map(ensureShotCaptures);
-    const savedActive = localStorage.getItem("is_it_clean_active_scene");
-    state.activeSceneId = scenes.some((s) => s.id === savedActive) ? savedActive : scenes[0].id;
+    state.shots = shots.map((sh) => {
+      ensureShotCaptures(sh);
+      const scName = sh.sceneId ? sceneNames.get(sh.sceneId) : null;
+      if (scName && (!sh.label || /^Shot \d+$/.test(sh.label))) {
+        sh.label = `${scName} · ${sh.label || "Shot"}`;
+      }
+      return sh;
+    });
   }
 
   async function upsertShot(shot) {
@@ -457,8 +421,24 @@
   async function removeShot(shotId) {
     state.shots = state.shots.filter((s) => s.id !== shotId);
     await dbDelete(SHOTS_STORE, shotId);
-    renderSidebar();
-    renderActiveScene();
+    if (state.phase === "result" && state.activeShotId === shotId) {
+      setScreen("scene");
+    } else {
+      renderActiveScene();
+    }
+  }
+
+  async function renameShot(shotId, newName) {
+    const shot = getShot(shotId);
+    if (!shot) return;
+    const cleaned = newName.trim();
+    if (!cleaned) {
+      if (els.studioShotTitle) els.studioShotTitle.value = shot.label || "Shot";
+      return;
+    }
+    if (cleaned === shot.label) return;
+    shot.label = cleaned;
+    await upsertShot(shot);
   }
 
   /* -------------------- Photo lens metadata -------------------- */
@@ -1199,6 +1179,17 @@
     await track.applyConstraints({ advanced: [{ zoom }] });
   }
 
+  function formatCameraOptionLabel(rawLabel, index) {
+    const label = (rawLabel || "").trim();
+    if (!label) return `Camera ${index + 1}`;
+    const lower = label.toLowerCase();
+    if (lower.includes("ultra") || lower.includes("0.5") || lower.includes("0.6")) return "Ultra-wide";
+    if (lower.includes("tele") || lower.includes("zoom")) return "Telephoto";
+    if (lower.includes("wide") || lower.includes("main")) return "Wide (1×)";
+    if (lower.includes("front") || lower.includes("selfie")) return "Front";
+    return label.replace(/\s*\([^)]*\)/g, "").trim() || `Camera ${index + 1}`;
+  }
+
   async function refreshLensControls() {
     if (!els.lensSelect || !els.zoomPresets || !els.lensStatus) return;
     const track = state.stream?.getVideoTracks()[0];
@@ -1214,7 +1205,7 @@
     cameras.forEach((device, i) => {
       const option = document.createElement("option");
       option.value = device.deviceId;
-      option.textContent = device.label || `Camera ${i + 1}`;
+      option.textContent = formatCameraOptionLabel(device.label, i);
       els.lensSelect.append(option);
     });
     if (settings.deviceId) els.lensSelect.value = settings.deviceId;
@@ -1236,8 +1227,11 @@
     }
     show(els.zoomPresets, els.zoomPresets.childElementCount > 0);
     // Never advertise a digital zoom-out as an optical ultra-wide lens.
-    if (els.lensStatus) els.lensStatus.textContent = range?.min < 1 ? "Camera supports ultra-wide zoom." :
-      "For more lenses, use Full camera.";
+    if (els.lensStatus) els.lensStatus.textContent = range?.min < 1
+      ? "Select zoom or lens above for best alignment."
+      : cameras.length > 1
+        ? "Switch lens above, or use System cam if needed."
+        : "Need ultra-wide? Try System cam.";
   }
 
   async function changeZoom(ratio) {
@@ -1448,93 +1442,12 @@
     state.alignmentTimer = null; state.steadyTicks = 0; setShutterProgress(0);
   }
 
-  /* -------------------- Sidebar & Drawer -------------------- */
-
-  function openDrawer() {
-    els.sceneSidebar.classList.add("open");
-    show(els.drawerBackdrop, true);
-  }
-
-  function closeDrawer() {
-    els.sceneSidebar.classList.remove("open");
-    show(els.drawerBackdrop, false);
-  }
-
-  function renderSidebar() {
-    els.sceneList.replaceChildren();
-    for (const scene of state.scenes) {
-      const shots = getShotsForScene(scene.id);
-      const done = shots.filter((s) => s.status === "done").length;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `scene-nav-item ${scene.id === state.activeSceneId ? "active" : ""}`;
-      btn.innerHTML = `<span class="scene-nav-name"></span><span class="scene-nav-count"></span>`;
-      btn.querySelector(".scene-nav-name").textContent = scene.name;
-      const countEl = btn.querySelector(".scene-nav-count");
-      if (shots.length > 0) {
-        countEl.textContent = done > 0 ? `${done}/${shots.length}` : String(shots.length);
-      } else {
-        countEl.classList.add("hidden");
-      }
-      btn.addEventListener("click", () => {
-        selectScene(scene.id);
-        closeDrawer();
-      });
-      els.sceneList.appendChild(btn);
-    }
-  }
-
-  function selectScene(sceneId) {
-    state.activeSceneId = sceneId;
-    localStorage.setItem("is_it_clean_active_scene", sceneId);
-    setScreen("scene");
-  }
-
-  async function addNewScene() {
-    const num = state.scenes.length + 1;
-    const scene = { id: uid("sc"), name: `Scene ${num}`, createdAt: Date.now() };
-    state.scenes.push(scene);
-    await dbPut(SCENES_STORE, scene);
-    selectScene(scene.id);
-    closeDrawer();
-    setTimeout(() => {
-      els.sceneTitleInput.focus();
-      els.sceneTitleInput.select();
-    }, 50);
-  }
-
-  async function renameActiveScene(newName) {
-    const scene = getActiveScene();
-    if (!scene) return;
-    const cleaned = newName.trim();
-    if (!cleaned) {
-      els.sceneTitleInput.value = scene.name;
-      return;
-    }
-    if (cleaned === scene.name) return;
-    scene.name = cleaned;
-    await dbPut(SCENES_STORE, scene);
-    els.mobileSceneName.textContent = scene.name;
-    renderSidebar();
-  }
-
-  async function deleteActiveScene() {
-    if (state.scenes.length <= 1) return;
-    const scene = getActiveScene();
-    if (!scene) return;
-    const sceneShots = getShotsForScene(scene.id);
-    for (const sh of sceneShots) await dbDelete(SHOTS_STORE, sh.id);
-    state.shots = state.shots.filter((sh) => sh.sceneId !== scene.id);
-    state.scenes = state.scenes.filter((s) => s.id !== scene.id);
-    await dbDelete(SCENES_STORE, scene.id);
-    selectScene(state.scenes[0].id);
-  }
-
-  /* -------------------- Active Scene View -------------------- */
+  /* -------------------- Shots Feed & Screen Switching -------------------- */
 
   function setScreen(phase) {
     state.phase = phase;
     stopAutoBlink();
+    closeAllMenus();
     const isCamera = phase === "camera-before" || phase === "camera-after";
     show(els.appLayout, !isCamera);
     show(els.cameraSection, isCamera);
@@ -1544,20 +1457,17 @@
     show(els.backToSceneTop, phase === "result");
 
     if (phase === "scene") {
-      renderSidebar();
       renderActiveScene();
     }
   }
 
-  function renderActiveScene() {
-    const scene = getActiveScene();
-    if (!scene) return;
-    els.sceneTitleInput.value = scene.name;
-    els.mobileSceneName.textContent = scene.name;
-    els.backSceneName.textContent = scene.name;
-    show(els.deleteSceneBtn, state.scenes.length > 1);
+  function closeAllMenus() {
+    document.querySelectorAll(".overflow-menu").forEach((m) => m.classList.add("hidden"));
+    if (els.studioMenuBtn) els.studioMenuBtn.setAttribute("aria-expanded", "false");
+  }
 
-    const shots = getShotsForScene(scene.id);
+  function renderActiveScene() {
+    const shots = getAllShots();
     const waiting = shots.filter((s) => s.status !== "done").length;
     const done = shots.filter((s) => s.status === "done").length;
 
@@ -1569,16 +1479,13 @@
     show(els.shotsPanel, shots.length > 0);
     show(els.clearDoneBtn, done > 0);
 
-    els.startCameraLabel.textContent = "Take Before photo";
-    if (els.guidedBeforeBtn) els.guidedBeforeBtn.textContent = "Phone camera";
-    if (els.guidedAfterBtn) els.guidedAfterBtn.textContent = "Phone camera";
-    els.shotsHeading.textContent = `${shots.length} ${shots.length === 1 ? "Shot" : "Shots"} in ${scene.name}`;
+    els.startCameraLabel.textContent = "New Shot";
+    els.shotsHeading.textContent = `${shots.length} ${shots.length === 1 ? "Shot" : "Shots"}`;
     els.sceneSubtitle.textContent = shots.length === 0
-      ? "Take as many Before & After shots of this scene as you want — room, desk, yard, or outdoors."
-      : `${waiting > 0 ? `${waiting} waiting for After` : "All shots compared"} · tap any completed shot to fade & compare.`;
+      ? "Snap a spot, tidy up, then line up the next shot in the series."
+      : `${waiting > 0 ? `${waiting} in progress` : "All shots compared"} · tap any shot to compare or add to its series.`;
 
     els.shotList.replaceChildren();
-    // Group shots automatically by day (Today, Yesterday, formatted date)
     const groups = new Map();
     for (const shot of shots) {
       const label = dayGroupLabel(shot.createdAt);
@@ -1614,8 +1521,8 @@
       const latest = caps[caps.length - 1];
       const split = document.createElement("div");
       split.className = "shot-thumb-split";
-      const imgB = document.createElement("img"); imgB.src = first.dataUrl; imgB.alt = `${shot.label} before`;
-      const imgA = document.createElement("img"); imgA.src = latest.alignedDataUrl || latest.dataUrl; imgA.alt = `${shot.label} after`;
+      const imgB = document.createElement("img"); imgB.src = first.dataUrl; imgB.alt = `${shot.label} first`;
+      const imgA = document.createElement("img"); imgA.src = latest.alignedDataUrl || latest.dataUrl; imgA.alt = `${shot.label} latest`;
       const div = document.createElement("div"); div.className = "shot-thumb-divider";
       split.append(imgB, imgA, div);
       thumb.appendChild(split);
@@ -1626,7 +1533,7 @@
     const badge = document.createElement("span");
     badge.className = `thumb-status ${isDone ? "done" : "waiting"}`;
     badge.textContent = isDone
-      ? (caps.length > 2 ? `${caps.length} photos` : "Compared")
+      ? `${caps.length} photos`
       : `1 photo · ${formatElapsed(shot.createdAt)}`;
     thumb.appendChild(badge);
 
@@ -1644,7 +1551,6 @@
     else if (caps[0]?.nativeCamera) meta.textContent += " · " + caps[0].nativeCamera.label + " " + caps[0].nativeCamera.zoom + "×";
     body.append(title, meta);
 
-    // Score chips (either pairwise or single-photo!)
     const strip = document.createElement("div");
     strip.className = "shot-score-strip";
     if (isDone && shot.aiResult && shot.aiResult.comparable) {
@@ -1660,69 +1566,66 @@
       chip.textContent = `Cleanliness ${s}/100`;
       strip.appendChild(chip);
     }
-    if (isDone && shot.cvMetrics) {
-      const e = shot.cvMetrics.edgeReductionPct;
-      const chip = document.createElement("span");
-      chip.className = `score-chip ${e > 3 ? "pos" : e < -3 ? "neg" : "neutral"}`;
-      chip.textContent = `Edges ${e > 0 ? "+" : ""}${e}%`;
-      strip.appendChild(chip);
-    }
     if (strip.children.length > 0) body.appendChild(strip);
 
     const actions = document.createElement("div");
     actions.className = "shot-actions";
     if (isDone) {
       const openBtn = document.createElement("button");
-      openBtn.type = "button"; openBtn.className = "primary"; openBtn.textContent = "Open Fade Studio";
+      openBtn.type = "button"; openBtn.className = "primary"; openBtn.textContent = "Compare";
       openBtn.addEventListener("click", (e) => { e.stopPropagation(); openShotStudio(shot.id); });
       actions.appendChild(openBtn);
 
       const addNextBtn = document.createElement("button");
-      addNextBtn.type = "button"; addNextBtn.className = "shot-icon-btn"; addNextBtn.textContent = "＋ Add shot";
+      addNextBtn.type = "button"; addNextBtn.className = "shot-icon-btn"; addNextBtn.textContent = "＋ Add";
       addNextBtn.addEventListener("click", (e) => { e.stopPropagation(); openGuidedCapture("after", shot.id, true); });
       actions.appendChild(addNextBtn);
     } else {
       const afterBtn = document.createElement("button");
-      afterBtn.type = "button"; afterBtn.className = "primary"; afterBtn.textContent = "Line up After";
+      afterBtn.type = "button"; afterBtn.className = "primary"; afterBtn.textContent = "＋ Add next shot";
       afterBtn.addEventListener("click", (e) => { e.stopPropagation(); openGuidedCapture("after", shot.id, true); });
       actions.appendChild(afterBtn);
-
-      const scoreSingleBtn = document.createElement("button");
-      scoreSingleBtn.type = "button"; scoreSingleBtn.className = "shot-icon-btn"; scoreSingleBtn.textContent = "Score photo";
-      scoreSingleBtn.addEventListener("click", (e) => { e.stopPropagation(); openShotStudio(shot.id); });
-      actions.appendChild(scoreSingleBtn);
-
     }
 
-    const guidedBtn = document.createElement("button");
-    guidedBtn.type = "button"; guidedBtn.className = "shot-icon-btn"; guidedBtn.textContent = "Phone camera";
-    guidedBtn.addEventListener("click", (e) => { e.stopPropagation(); showAfterReference(shot.id, true); });
-    actions.appendChild(guidedBtn);
+    const overflowWrap = document.createElement("div");
+    overflowWrap.className = "overflow-wrap";
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button"; menuBtn.className = "shot-icon-btn"; menuBtn.textContent = "⋯";
+    menuBtn.setAttribute("aria-label", `More options for ${shot.label}`);
+    const menu = document.createElement("div");
+    menu.className = "overflow-menu hidden";
+    menu.setAttribute("role", "menu");
 
-    const fileBtn = document.createElement("button");
-    fileBtn.type = "button"; fileBtn.className = "shot-icon-btn"; fileBtn.textContent = "Import photo";
-    fileBtn.addEventListener("click", (e) => {
+    const addMenuItem = (label, cls, fn) => {
+      const item = document.createElement("button");
+      item.type = "button"; item.className = `menu-item ${cls || ""}`; item.textContent = label;
+      item.setAttribute("role", "menuitem");
+      item.addEventListener("click", (e) => { e.stopPropagation(); closeAllMenus(); fn(); });
+      menu.appendChild(item);
+    };
+    if (!isDone) addMenuItem("Score single photo", "", () => openShotStudio(shot.id));
+    addMenuItem("Import photo", "", () => openSinglePhotoPicker("after", shot.id, true));
+    addMenuItem("Phone camera app", "", () => showAfterReference(shot.id, true));
+    addMenuItem("Delete shot", "danger-text", () => removeShot(shot.id));
+
+    menuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openSinglePhotoPicker("after", shot.id, true);
+      const wasHidden = menu.classList.contains("hidden");
+      closeAllMenus();
+      if (wasHidden) menu.classList.remove("hidden");
     });
-    actions.appendChild(fileBtn);
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button"; delBtn.className = "shot-icon-btn danger"; delBtn.textContent = "✕";
-    delBtn.setAttribute("aria-label", `Delete ${shot.label}`);
-    delBtn.addEventListener("click", (e) => { e.stopPropagation(); removeShot(shot.id); });
-    actions.appendChild(delBtn);
+    overflowWrap.append(menuBtn, menu);
+    actions.appendChild(overflowWrap);
 
     body.appendChild(actions);
     card.append(thumb, body);
-    if (isDone) card.addEventListener("click", () => openShotStudio(shot.id));
+    card.addEventListener("click", () => openShotStudio(shot.id));
     return card;
   }
 
-  /* -------------------- Camera Capture Flows (Zero-Modal!) -------------------- */
+  /* -------------------- Camera Capture Flows -------------------- */
 
   async function enterCameraBefore() {
-    const scene = getActiveScene();
     state.cameraTargetMode = "new-before";
     state.cameraTargetShotId = null;
 
@@ -1733,9 +1636,9 @@
     show(els.beforeThumbBtn, false);
     show(els.thumbSpacer, true);
     els.alignmentBadge.classList.remove("locked", "close");
-    els.alignmentBadge.textContent = `${scene ? scene.name : "Scene"} · Before`;
+    els.alignmentBadge.textContent = "New shot";
     els.shutterBtn.classList.remove("aligned");
-    els.cameraHint.textContent = "Include fixed landmarks (walls, furniture, trees, horizon) so After locks easily.";
+    els.cameraHint.textContent = "Include fixed landmarks (walls, furniture, horizon) so the next shot aligns easily.";
 
     enableOrientationSensorNonBlocking();
     try {
@@ -1810,14 +1713,11 @@
   }
 
   async function addBeforeShotToActiveScene(canvas, orientation = null, camera = null, photoLens = null, nativeCamera = null) {
-    const scene = getActiveScene();
-    if (!scene) return;
-    const existing = getShotsForScene(scene.id);
+    const existing = getAllShots();
     const now = Date.now();
     const url = canvasDataUrl(canvas, 0.86);
     const shot = {
       id: uid("sh"),
-      sceneId: scene.id,
       label: `Shot ${existing.length + 1}`,
       status: "waiting",
       createdAt: now,
@@ -1894,30 +1794,71 @@
     shot.warpValid = warpValid;
     shot.aiResult = null;
     await upsertShot(shot);
-    renderSidebar();
 
     await openShotStudio(shot.id, 0, shot.captures.length - 1, true);
   }
 
-  function populateTimelineSelectors(shot) {
+  function populateSeriesStrip(shot) {
     const caps = shot.captures;
-    const multi = caps.length >= 3;
-    show(els.timelineBar, multi);
-    if (!multi) return;
+    const showSeries = caps.length >= 2;
+    show(els.seriesBar, showSeries);
+    if (!showSeries || !els.seriesStrip) return;
 
-    els.compareASelect.replaceChildren();
-    els.compareBSelect.replaceChildren();
+    els.seriesStrip.replaceChildren();
     caps.forEach((cap, idx) => {
-      const text = `#${idx + 1} · ${dayGroupLabel(cap.takenAt)} ${formatTime(cap.takenAt)}`;
-      const optA = document.createElement("option");
-      optA.value = String(idx); optA.textContent = text;
-      const optB = document.createElement("option");
-      optB.value = String(idx); optB.textContent = text;
-      els.compareASelect.appendChild(optA);
-      els.compareBSelect.appendChild(optB);
+      const isA = idx === state.compareAIndex;
+      const isB = idx === state.compareBIndex;
+      const item = document.createElement("div");
+      item.className = `series-item ${isA ? "is-a" : ""} ${isB ? "is-b" : ""}`;
+      item.setAttribute("role", "listitem");
+
+      const img = document.createElement("img");
+      img.src = cap.alignedDataUrl || cap.dataUrl;
+      img.alt = `Shot #${idx + 1}`;
+      img.addEventListener("click", () => {
+        if (idx === state.compareAIndex || idx === state.compareBIndex) return;
+        openShotStudio(shot.id, state.compareAIndex, idx, false);
+      });
+
+      const num = document.createElement("span");
+      num.className = "series-num";
+      num.textContent = `#${idx + 1}`;
+
+      const time = document.createElement("span");
+      time.className = "series-time";
+      time.textContent = formatTime(cap.takenAt);
+
+      const picks = document.createElement("div");
+      picks.className = "series-picks";
+
+      const btnA = document.createElement("button");
+      btnA.type = "button";
+      btnA.className = `series-pick-btn ${isA ? "active-a" : ""}`;
+      btnA.textContent = "A";
+      btnA.title = `Set #${idx + 1} as A`;
+      btnA.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (idx === state.compareAIndex) return;
+        const nextB = idx === state.compareBIndex ? state.compareAIndex : state.compareBIndex;
+        openShotStudio(shot.id, idx, nextB, false);
+      });
+
+      const btnB = document.createElement("button");
+      btnB.type = "button";
+      btnB.className = `series-pick-btn ${isB ? "active-b" : ""}`;
+      btnB.textContent = "B";
+      btnB.title = `Set #${idx + 1} as B`;
+      btnB.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (idx === state.compareBIndex) return;
+        const nextA = idx === state.compareAIndex ? state.compareBIndex : state.compareAIndex;
+        openShotStudio(shot.id, nextA, idx, false);
+      });
+
+      picks.append(btnA, btnB);
+      item.append(img, num, time, picks);
+      els.seriesStrip.appendChild(item);
     });
-    els.compareASelect.value = String(state.compareAIndex);
-    els.compareBSelect.value = String(state.compareBIndex);
   }
 
   async function openShotStudio(shotId, idxA = null, idxB = null, forceFreshAi = false) {
@@ -1937,13 +1878,12 @@
       state.aiDeltaCanvas = null;
 
       setScreen("result");
-      const scene = getActiveScene();
-      els.studioShotTitle.textContent = `${scene ? scene.name + " · " : ""}${shot.label || "Shot"}`;
+      els.studioShotTitle.value = shot.label || "Shot";
       els.studioTimestamp.textContent = `Single photo · ${dayGroupLabel(caps[0].takenAt)} ${formatTime(caps[0].takenAt)}`;
       els.scoreLabHeading.textContent = "Is it clean?";
       show(els.warpToggleBtn, false);
       show(els.retakeAfterTop, false);
-      show(els.timelineBar, false);
+      show(els.seriesBar, false);
       show(els.studioModesBar, false);
       show(els.fadeControls, false);
       show(els.splitControls, false);
@@ -2028,13 +1968,12 @@
     els.aiDeltaToggle.checked = state.includeDeltaForAi;
     els.scoreLabHeading.textContent = "Is it cleaner?";
 
-    const scene = getActiveScene();
-    els.studioShotTitle.textContent = `${scene ? scene.name + " · " : ""}${shot.label || "Shot"}`;
+    els.studioShotTitle.value = shot.label || "Shot";
     els.studioTimestamp.textContent = `#${state.compareAIndex + 1} (${formatTime(capA.takenAt)}) → #${state.compareBIndex + 1} (${formatTime(capB.takenAt)})`;
     const lensResult = comparePhotoLenses(capA.photoLens, capB.photoLens);
     if (capA.photoLens || capB.photoLens) els.studioTimestamp.textContent += " · " + lensResult.reason;
     if (!state.warpValid) els.studioTimestamp.textContent += " · Automatic alignment unavailable; retake from the same position for a fair comparison.";
-    populateTimelineSelectors(shot);
+    populateSeriesStrip(shot);
 
     els.beforeImage.src = capA.alignedDataUrl || capA.dataUrl;
     els.afterImage.src = state.useWarp ? (capB.alignedDataUrl || capB.dataUrl) : capB.dataUrl;
@@ -2328,7 +2267,7 @@
     els.fadeRange.value = String(pct);
     if (state.studioMode === "fade" && !state.studioPeeking) {
       els.afterLayer.style.opacity = String(pct / 100);
-      els.compareBadge.textContent = pct === 0 ? "Before 100%" : pct === 100 ? "After 100%" : `Blend ${pct}% After`;
+      els.compareBadge.textContent = pct === 0 ? "A · 100%" : pct === 100 ? "B · 100%" : `Blend ${pct}% B`;
     }
   }
 
@@ -2395,36 +2334,8 @@
     els.errorText.textContent = message;
   }
 
-  /* -------------------- File Picker Modal -------------------- */
-
-  function openFileModal() {
-    state.pickerBeforeCanvas = null; state.pickerAfterCanvas = null;
-    state.pickerBeforeLens = null; state.pickerAfterLens = null;
-    els.beforeFileInput.value = ""; els.afterFileInput.value = "";
-    show(els.beforeFilePreview, false); show(els.afterFilePreview, false);
-    show(els.beforeFileLabel, true); show(els.afterFileLabel, true);
-    els.compareFilesBtn.disabled = true;
-    show(els.fileModal, true);
-  }
-
-  async function onPickerFile(which, file) {
-    if (!file) return;
-    const [canvas, lens] = await Promise.all([loadCanvasFromFile(file, CAPTURE_MAX), readPhotoLens(file)]);
-    const url = canvasDataUrl(scaledCanvas(canvas, 400), 0.8);
-    if (which === "before") {
-      state.pickerBeforeCanvas = canvas; state.pickerBeforeLens = lens; els.beforeFilePreview.src = url;
-      show(els.beforeFilePreview, true); show(els.beforeFileLabel, false);
-    } else {
-      state.pickerAfterCanvas = canvas; state.pickerAfterLens = lens; els.afterFilePreview.src = url;
-      show(els.afterFilePreview, true); show(els.afterFileLabel, false);
-    }
-    els.compareFilesBtn.disabled = !(state.pickerBeforeCanvas && state.pickerAfterCanvas);
-  }
-
-  /* -------------------- Native Android Bridge -------------------- */
-
   function initNativeBridge() {
-    const webVer = document.body.dataset.appVersion || "2.2.0";
+    const webVer = document.body.dataset.appVersion || "2.7.0";
     let label = `v${webVer}`;
     if (window.IsItCleanNative) {
       try {
@@ -2434,35 +2345,45 @@
         show(els.checkUpdatesBtn, true);
       } catch (_) { /* ignore */ }
     }
-    els.versionBadge.textContent = label;
-    els.mobileVersionBadge.textContent = label;
+    if (els.versionBadge) els.versionBadge.textContent = label;
   }
 
   /* -------------------- Event Wiring -------------------- */
 
-  els.openDrawerBtn.addEventListener("click", openDrawer);
-  els.closeDrawerBtn.addEventListener("click", closeDrawer);
-  els.drawerBackdrop.addEventListener("click", closeDrawer);
-  els.addSceneBtn.addEventListener("click", addNewScene);
-
-  els.sceneTitleInput.addEventListener("input", () => {
-    const cleaned = els.sceneTitleInput.value.trim();
-    if (cleaned) renameActiveScene(cleaned);
-  });
-  els.sceneTitleInput.addEventListener("change", () => renameActiveScene(els.sceneTitleInput.value));
-  els.sceneTitleInput.addEventListener("blur", () => renameActiveScene(els.sceneTitleInput.value));
-  els.sceneTitleInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); els.sceneTitleInput.blur(); }
-  });
-  els.deleteSceneBtn.addEventListener("click", deleteActiveScene);
+  document.addEventListener("click", () => closeAllMenus());
 
   els.startCamera.addEventListener("click", () => openGuidedCapture("new-before"));
-  els.guidedBeforeBtn?.addEventListener("click", () => openSystemCamera("new-before"));
   els.importBeforeBtn?.addEventListener("click", () => openSinglePhotoPicker("new-before"));
+  els.studioMenuBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const wasHidden = els.studioMenu.classList.contains("hidden");
+    closeAllMenus();
+    if (wasHidden) {
+      els.studioMenu.classList.remove("hidden");
+      els.studioMenuBtn.setAttribute("aria-expanded", "true");
+    }
+  });
+  els.studioImportBtn?.addEventListener("click", () => {
+    closeAllMenus();
+    if (state.activeShotId) openSinglePhotoPicker("after", state.activeShotId, true);
+  });
   els.guidedAfterBtn?.addEventListener("click", () => {
+    closeAllMenus();
     if (state.activeShotId) showAfterReference(state.activeShotId, true);
   });
-  els.openPickerBtn.addEventListener("click", openFileModal);
+  els.studioDeleteBtn?.addEventListener("click", () => {
+    closeAllMenus();
+    if (state.activeShotId) removeShot(state.activeShotId);
+  });
+  els.studioShotTitle?.addEventListener("change", () => {
+    if (state.activeShotId) renameShot(state.activeShotId, els.studioShotTitle.value);
+  });
+  els.studioShotTitle?.addEventListener("blur", () => {
+    if (state.activeShotId) renameShot(state.activeShotId, els.studioShotTitle.value);
+  });
+  els.studioShotTitle?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); els.studioShotTitle.blur(); }
+  });
   els.checkUpdatesBtn.addEventListener("click", () => {
     try { window.IsItCleanNative?.checkForUpdates?.(); } catch (_) { /* ignore */ }
   });
@@ -2472,19 +2393,8 @@
     if (state.activeShotId) openGuidedCapture("after", state.activeShotId, true);
   });
   els.retakeAfterTop.addEventListener("click", () => {
+    closeAllMenus();
     if (state.activeShotId) openGuidedCapture("after", state.activeShotId, false);
-  });
-  els.compareASelect.addEventListener("change", () => {
-    if (!state.activeShotId) return;
-    const a = Number(els.compareASelect.value);
-    const b = Number(els.compareBSelect.value);
-    if (a !== b) openShotStudio(state.activeShotId, a, b, false);
-  });
-  els.compareBSelect.addEventListener("change", () => {
-    if (!state.activeShotId) return;
-    const a = Number(els.compareASelect.value);
-    const b = Number(els.compareBSelect.value);
-    if (a !== b) openShotStudio(state.activeShotId, a, b, false);
   });
   els.aiDeltaToggle.addEventListener("change", () => {
     state.includeDeltaForAi = els.aiDeltaToggle.checked;
@@ -2495,12 +2405,9 @@
   });
 
   els.clearDoneBtn.addEventListener("click", async () => {
-    const scene = getActiveScene();
-    if (!scene) return;
-    const toRemove = state.shots.filter((s) => s.sceneId === scene.id && s.status === "done");
+    const toRemove = state.shots.filter((s) => s.status === "done");
     for (const sh of toRemove) await dbDelete(SHOTS_STORE, sh.id);
-    state.shots = state.shots.filter((s) => !(s.sceneId === scene.id && s.status === "done"));
-    renderSidebar();
+    state.shots = state.shots.filter((s) => s.status !== "done");
     renderActiveScene();
   });
 
@@ -2737,55 +2644,8 @@
     else requestAiScore(state.activeShotId);
   });
   els.errorNativeCam.addEventListener("click", openFullCamera);
-  els.errorPickFiles.addEventListener("click", openFileModal);
+  els.errorPickFiles.addEventListener("click", () => openSinglePhotoPicker("new-before"));
   els.errorBack.addEventListener("click", () => setScreen("scene"));
-
-  els.closeFileModal.addEventListener("click", () => show(els.fileModal, false));
-  els.fileModal.addEventListener("click", (e) => { if (e.target === els.fileModal) show(els.fileModal, false); });
-  els.beforeFileInput.addEventListener("change", (e) => onPickerFile("before", e.target.files?.[0]));
-  els.afterFileInput.addEventListener("change", (e) => onPickerFile("after", e.target.files?.[0]));
-  els.compareFilesBtn.addEventListener("click", async () => {
-    if (!state.pickerBeforeCanvas || !state.pickerAfterCanvas) return;
-    const lensResult = comparePhotoLenses(state.pickerBeforeLens, state.pickerAfterLens);
-    if (lensResult.status === "different") {
-      const proceed = await new Promise(resolve => showPhotoPrompt({
-        title:"Lens or zoom differs", detail:lensResult.reason + " Choose a matching photo for a fair comparison.",
-        primary:"Choose another photo", secondary:"Use anyway",
-        onPrimary:() => resolve(false), onSecondary:() => resolve(true), onCancel:() => resolve(false),
-      }));
-      if (!proceed) return;
-    }
-    show(els.fileModal, false);
-    const scene = getActiveScene();
-    const existing = getShotsForScene(scene.id);
-    const now = Date.now();
-    const beforeUrl = canvasDataUrl(state.pickerBeforeCanvas, 0.85);
-    const shot = {
-      id: uid("sh"),
-      sceneId: scene.id,
-      label: `Shot ${existing.length + 1}`,
-      status: "waiting",
-      createdAt: now,
-      completedAt: null,
-      beforeDataUrl: beforeUrl,
-      afterDataUrl: null,
-      alignedDataUrl: null,
-      warpValid: false,
-      orientation: null,
-      captures: [
-        { id: uid("cap"), dataUrl: beforeUrl, alignedDataUrl: beforeUrl, warpValid: false, orientation: null, photoLens: state.pickerBeforeLens, takenAt: now },
-      ],
-      cvMetrics: null,
-      aiResult: null,
-      singleAiResult: null,
-    };
-    state.cameraAppendMode = true;
-    await upsertShot(shot);
-    state.beforeCanvas = state.pickerBeforeCanvas;
-    state.beforeEdgeCanvas = buildEdgeOutlineCanvas(state.beforeCanvas);
-    await waitForOpenCv(2500);
-    await finalizeShotComparison(shot.id, state.pickerAfterCanvas, state.pickerAfterLens);
-  });
 
   window.addEventListener("resize", () => {
     if (state.studioMode === "split" && state.phase === "result") setSplitValue(state.splitValue);
@@ -2801,7 +2661,7 @@
     setScreen("scene");
 
     state.tickerId = window.setInterval(() => {
-      if (state.phase === "scene" && getShotsForScene(state.activeSceneId).some((s) => s.status !== "done")) {
+      if (state.phase === "scene" && getAllShots().some((s) => s.status !== "done")) {
         renderActiveScene();
       }
     }, 15000);

@@ -16,12 +16,12 @@ def test_index_serves_camera_app():
     response = client().get("/")
     assert response.status_code == 200
     assert b"Is It Clean?" in response.data
-    assert b"Take Before photo" in response.data
-    assert b"Phone camera" in response.data
+    assert b"New Shot" in response.data
     assert b"Import photo" in response.data
     assert b'id="lensSelect"' in response.data
     assert b'id="zoomPresets"' in response.data
     assert b'id="fullCameraBtn"' in response.data
+    assert b'id="seriesStrip"' in response.data
     assert b"manifest.webmanifest" in response.data
     assert b"installApp" in response.data
 

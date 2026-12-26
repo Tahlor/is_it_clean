@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.os.Build;
@@ -113,9 +114,13 @@ public class LensCameraActivity extends ComponentActivity {
             view.setPadding(bars.left,bars.top,bars.right,bars.bottom); return insets;
         });
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
-        Button close=button("Back"); close.setOnClickListener(v->finish()); top.addView(close);
+        top.setPadding(dp(10),dp(6),dp(10),dp(6));
+        Button close=pillButton("✕"); close.setOnClickListener(v->finish()); top.addView(close);
         status=text("Opening camera…"); status.setGravity(Gravity.CENTER);
-        top.addView(status,new LinearLayout.LayoutParams(0,dp(48),1));
+        top.addView(status,new LinearLayout.LayoutParams(0,dp(44),1));
+        if (reference!=null) {
+            outlineButton=pillButton("Edges"); outlineButton.setOnClickListener(v->toggleOutline()); top.addView(outlineButton);
+        }
         root.addView(top);
         host=new FrameLayout(this); frame=new FrameLayout(this);
         host.addView(frame,new FrameLayout.LayoutParams(1,1,Gravity.CENTER));
@@ -132,16 +137,16 @@ public class LensCameraActivity extends ComponentActivity {
 
         if (reference!=null) {
             LinearLayout controls=new LinearLayout(this); controls.setGravity(Gravity.CENTER_VERTICAL);
-            outlineButton=button("Outline"); outlineButton.setOnClickListener(v->toggleOutline()); controls.addView(outlineButton);
+            controls.setPadding(dp(12),dp(6),dp(12),dp(2));
             SeekBar alpha=new SeekBar(this); alpha.setMax(100); alpha.setProgress(40);
-            alpha.setContentDescription("Before overlay opacity");
+            alpha.setContentDescription("Overlay opacity");
             alpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(SeekBar b,int p,boolean fromUser) {opacity=p/100f;ghost.setAlpha(opacity);}
                 public void onStartTrackingTouch(SeekBar b) {}
                 public void onStopTrackingTouch(SeekBar b) {}
             });
-            controls.addView(alpha,new LinearLayout.LayoutParams(0,dp(44),1));
-            Button peek=button("Hold Before");
+            controls.addView(alpha,new LinearLayout.LayoutParams(0,dp(40),1));
+            Button peek=pillButton("Hold A");
             peek.setOnTouchListener((v,event)->{
                 int action=event.getActionMasked();
                 if(action==MotionEvent.ACTION_DOWN){ghost.setImageBitmap(reference);ghost.setAlpha(1);v.setPressed(true);return true;}
@@ -151,16 +156,30 @@ public class LensCameraActivity extends ComponentActivity {
             controls.addView(peek); root.addView(controls);
         }
 
-        tip=text(reference==null?"Choose the widest lens that fits the whole room.":"Move until the Before outlines and live room line up.");
-        tip.setGravity(Gravity.CENTER); tip.setPadding(dp(8),dp(4),dp(8),dp(4)); root.addView(tip);
+        tip=text(reference==null?"Choose lens & zoom, then tap shutter.":"Align with the overlay, then tap shutter.");
+        tip.setGravity(Gravity.CENTER); tip.setTextSize(12); tip.setTextColor(Color.argb(200,220,235,224));
+        tip.setPadding(dp(12),dp(4),dp(12),dp(4)); root.addView(tip);
         lenses=strip(root); zooms=strip(root);
-        unlock=button("Unlock lens & zoom"); unlock.setVisibility(locked?View.VISIBLE:View.GONE);
+        unlock=pillButton("🔒 Same lens · Tap to unlock"); unlock.setVisibility(locked?View.VISIBLE:View.GONE);
         unlock.setOnClickListener(v->{locked=false;unlock.setVisibility(View.GONE);updateControls();refreshStatus();});
-        root.addView(unlock);
-        shutter=button(reference==null?"Take Before photo":"Take aligned After photo");
-        shutter.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(190,249,204)));
-        shutter.setTextColor(Color.rgb(10,35,18)); shutter.setEnabled(false);
-        shutter.setOnClickListener(v->takePhoto()); root.addView(shutter,new LinearLayout.LayoutParams(-1,dp(56)));
+        LinearLayout.LayoutParams unlockLp=new LinearLayout.LayoutParams(-2,-2); unlockLp.gravity=Gravity.CENTER_HORIZONTAL;
+        unlockLp.topMargin=dp(4);
+        root.addView(unlock, unlockLp);
+
+        FrameLayout shutterWrap=new FrameLayout(this);
+        shutterWrap.setPadding(0,dp(10),0,dp(14));
+        shutter=new Button(this);
+        shutter.setText("");
+        shutter.setContentDescription(reference==null?"Take photo":"Take aligned photo");
+        GradientDrawable shutterBg=new GradientDrawable();
+        shutterBg.setShape(GradientDrawable.OVAL);
+        shutterBg.setColor(Color.rgb(245,252,247));
+        shutterBg.setStroke(dp(4),Color.rgb(190,249,204));
+        shutter.setBackground(shutterBg);
+        shutter.setEnabled(false);
+        shutter.setOnClickListener(v->takePhoto());
+        shutterWrap.addView(shutter,new FrameLayout.LayoutParams(dp(68),dp(68),Gravity.CENTER));
+        root.addView(shutterWrap,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root); ViewCompat.requestApplyInsets(root);
         if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)startCamera();
         else requestPermissions(new String[]{Manifest.permission.CAMERA},PERMISSION);
@@ -168,7 +187,21 @@ public class LensCameraActivity extends ComponentActivity {
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView text(String value){TextView t=new TextView(this);t.setTextColor(Color.WHITE);t.setTextSize(14);t.setText(value);return t;}
-    private Button button(String value){Button b=new Button(this);b.setText(value);b.setAllCaps(false);return b;}
+    private Button button(String value){return pillButton(value);}
+    private Button pillButton(String value){
+        Button b=new Button(this);b.setText(value);b.setAllCaps(false);b.setTextSize(12);
+        b.setTextColor(Color.WHITE);b.setPadding(dp(12),dp(6),dp(12),dp(6));
+        b.setMinHeight(dp(34));b.setMinimumHeight(dp(34));b.setMinWidth(0);b.setMinimumWidth(0);
+        stylePill(b,false);
+        return b;
+    }
+    private void stylePill(View v, boolean active){
+        GradientDrawable d=new GradientDrawable();d.setCornerRadius(dp(999));
+        d.setColor(active?Color.rgb(190,249,204):Color.argb(46,255,255,255));
+        d.setStroke(dp(1),active?Color.rgb(190,249,204):Color.argb(70,255,255,255));
+        v.setBackground(d);
+        if(v instanceof Button)((Button)v).setTextColor(active?Color.rgb(10,35,18):Color.WHITE);
+    }
     private LinearLayout strip(LinearLayout root){
         HorizontalScrollView scroll=new HorizontalScrollView(this);scroll.setFillViewport(true);
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER);
@@ -218,9 +251,10 @@ public class LensCameraActivity extends ComponentActivity {
         return new double[]{0,0};
     }
     private String opticalLabel(double mm){
-        if(mm<=0)return "Physical";
-        String type=mm<=18?"Ultra-wide":mm<=35?"Wide":"Tele";
-        return type+" "+Math.round(mm)+"mm";
+        if(mm<=0)return "Lens";
+        if(mm<=18)return "UW ("+Math.round(mm)+"mm)";
+        if(mm<=35)return "Wide ("+Math.round(mm)+"mm)";
+        return "Tele ("+Math.round(mm)+"mm)";
     }
 
     private void startCamera(){
@@ -237,19 +271,21 @@ public class LensCameraActivity extends ComponentActivity {
                     boolean front=facing!=null&&facing==CameraCharacteristics.LENS_FACING_FRONT;
                     if(!rear&&!front)continue;
                     double[] op=optics(manager,id);
-                    choices.add(new Lens(info,id,null,rear?"Rear "+id:"Front "+id,op[0],op[1]));
+                    choices.add(new Lens(info,id,null,rear?"Main":"Front",op[0],op[1]));
                     if(rear&&Build.VERSION.SDK_INT>=28){
                         try{
                             for(String physical:manager.getCameraCharacteristics(id).getPhysicalCameraIds()){
                                 double[] o=optics(manager,physical);
-                                choices.add(new Lens(info,id,physical,opticalLabel(o[1])+" · "+physical,o[0],o[1]));
+                                choices.add(new Lens(info,id,physical,opticalLabel(o[1]),o[0],o[1]));
                             }
                         }catch(Exception ignored){}
                     }
                 }
                 if(choices.isEmpty()){status.setText("No camera available");return;}
                 for(Lens lens:choices){
-                    Button b=button(lens.label);b.setTag(lens.key);b.setOnClickListener(v->{if(!locked&&!capturing)bind(lens,1f);});lenses.addView(b);
+                    Button b=button(lens.label);b.setTag(lens.key);b.setOnClickListener(v->{if(!locked&&!capturing)bind(lens,1f);});
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(dp(4),dp(2),dp(4),dp(2));
+                    lenses.addView(b,lp);
                 }
                 Lens first=null;
                 for(Lens l:choices)if(l.key.equals(savedKey)){first=l;break;}
@@ -270,7 +306,7 @@ public class LensCameraActivity extends ComponentActivity {
                     for(Lens l:choices)if(l.key.equals(pref)){first=l;savedZoom=getPreferences(MODE_PRIVATE).getFloat("zoom",1);break;}
                 }
                 if(first==null){
-                    for(Lens l:choices)if(l.physicalId==null&&l.label.startsWith("Rear")){first=l;break;}
+                    for(Lens l:choices)if(l.physicalId==null&&l.label.equals("Main")){first=l;break;}
                     if(first==null)first=choices.get(0);
                 }
                 final Lens selected=first;
@@ -334,12 +370,14 @@ public class LensCameraActivity extends ComponentActivity {
         if(locked&&savedZoom>=z.getMinZoomRatio()&&savedZoom<=z.getMaxZoomRatio())vals.add(savedZoom);
         for(float ratio:vals){
             Button b=button(String.format(Locale.US,"%.2g×",ratio));b.setTag(ratio);
-            b.setOnClickListener(v->{if(!locked&&!capturing)setZoom(ratio);});zooms.addView(b);
+            b.setOnClickListener(v->{if(!locked&&!capturing)setZoom(ratio);});
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(dp(4),dp(2),dp(4),dp(2));
+            zooms.addView(b,lp);
         }
     }
     private void updateControls(){
-        for(int i=0;i<lenses.getChildCount();i++){View b=lenses.getChildAt(i);boolean selected=active!=null&&active.key.equals(b.getTag());b.setSelected(selected);b.setEnabled(!locked&&!capturing);b.setAlpha(selected?1:.72f);}
-        for(int i=0;i<zooms.getChildCount();i++){View b=zooms.getChildAt(i);boolean selected=Math.abs((Float)b.getTag()-currentZoom)<.04f;b.setSelected(selected);b.setEnabled(!locked&&!capturing);b.setAlpha(selected?1:.72f);}
+        for(int i=0;i<lenses.getChildCount();i++){View b=lenses.getChildAt(i);boolean selected=active!=null&&active.key.equals(b.getTag());b.setSelected(selected);b.setEnabled(!locked&&!capturing);stylePill(b,selected);b.setAlpha(locked&&!selected?0.45f:1f);}
+        for(int i=0;i<zooms.getChildCount();i++){View b=zooms.getChildAt(i);boolean selected=Math.abs((Float)b.getTag()-currentZoom)<.04f;b.setSelected(selected);b.setEnabled(!locked&&!capturing);stylePill(b,selected);b.setAlpha(locked&&!selected?0.45f:1f);}
         unlock.setEnabled(!capturing);
     }
     private void refreshStatus(){
@@ -356,7 +394,13 @@ public class LensCameraActivity extends ComponentActivity {
             updateShutter();
         },ContextCompat.getMainExecutor(this));
     }
-    private void updateShutter(){if(shutter!=null)shutter.setEnabled(zoomReady&&streamReady&&!capturing&&capture!=null);}
+    private void updateShutter(){
+        if(shutter!=null){
+            boolean ok=zoomReady&&streamReady&&!capturing&&capture!=null;
+            shutter.setEnabled(ok);
+            shutter.setAlpha(ok?1f:0.4f);
+        }
+    }
     private void takePhoto(){
         if(capture==null||active==null||!zoomReady||!streamReady||capturing)return;
         capturing=true;updateShutter();updateControls();
