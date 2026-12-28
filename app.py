@@ -23,6 +23,10 @@ app.config["MAX_CONTENT_LENGTH"] = int(
 )
 
 
+class ScoreBudgetUnavailable(RuntimeError):
+    """Raised when the shared scoring quota database cannot be accessed."""
+
+
 # Both signed-in and guest requests use a shared paid vision provider. The
 # budget is shared across Gunicorn workers; local captures never consume it.
 def reserve_score_request():
@@ -49,13 +53,17 @@ def reserve_score_request():
             db.execute("INSERT INTO score_requests VALUES (?)", (now,))
             db.commit()
             return True
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
         logging.exception("Could not reserve shared score budget")
-        return False
+        raise ScoreBudgetUnavailable("Could not access shared score budget database") from exc
 
 
 def score_budget_error():
     return jsonify(error="The shared AI scoring limit has been reached. Your photos are saved on this device; try scoring again later."), 429
+
+
+def score_budget_unavailable_error():
+    return jsonify(error="The scoring quota store is temporarily unavailable. Your photos are saved on this device; try scoring again shortly."), 503
 
 
 @app.after_request
@@ -112,7 +120,11 @@ def api_score():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify(error="Expected a JSON request body."), 400
-    if not reserve_score_request():
+    try:
+        allowed = reserve_score_request()
+    except ScoreBudgetUnavailable:
+        return score_budget_unavailable_error()
+    if not allowed:
         return score_budget_error()
     try:
         kwargs = {}
@@ -140,7 +152,11 @@ def api_score_single():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify(error="Expected a JSON request body."), 400
-    if not reserve_score_request():
+    try:
+        allowed = reserve_score_request()
+    except ScoreBudgetUnavailable:
+        return score_budget_unavailable_error()
+    if not allowed:
         return score_budget_error()
     try:
         result = score_single_image(payload.get("image"))

@@ -111,3 +111,13 @@ def test_shared_score_budget_is_persistent(tmp_path, monkeypatch):
     assert not app_module.reserve_score_request()
     response = app_module.app.test_client().post("/api/score-single", json={"image": "dummy"})
     assert response.status_code == 429
+
+
+def test_score_budget_storage_failure_returns_503(tmp_path, monkeypatch):
+    bad_parent = tmp_path / "not_a_dir"
+    bad_parent.write_text("blocker")
+    monkeypatch.setenv("IS_IT_CLEAN_RATE_DB", str(bad_parent / "budget.db"))
+    monkeypatch.setitem(app_module.app.config, "TESTING", False)
+    response = app_module.app.test_client().post("/api/score-single", json={"image": "dummy"})
+    assert response.status_code == 503
+    assert "quota store" in response.get_json()["error"].lower()
